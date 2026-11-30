@@ -578,6 +578,49 @@ def retrieve_hybrid(
     PipelineLogger.rag(f"Final retrieved chunks (Top {len(results)}): {[c.get('id') for c in results]}")
     return results
 
+def get_chunks_by_ids(scheme_id: str, chunk_ids: List[str]) -> List[Dict[str, Any]]:
+    if not scheme_id:
+        raise RAGServiceError("No RAG scheme is configured.")
+    if not chunk_ids:
+        return []
+
+    chunks: List[Dict[str, Any]] = []
+    if scheme_id in _index_cache and _index_cache[scheme_id].error is None and _index_cache[scheme_id].chunks:
+        _index_cache[scheme_id].check_and_reload()
+        chunks = _index_cache[scheme_id].chunks
+    else:
+        scheme_dir = os.path.join(RAG_SCHEMES_DIR, scheme_id)
+        if not os.path.exists(scheme_dir):
+            raise RAGServiceError(f"RAG scheme '{scheme_id}' does not exist in {RAG_SCHEMES_DIR}.")
+        metadata_path = os.path.join(scheme_dir, "db_metadata.json")
+        if not os.path.exists(metadata_path):
+            raise RAGServiceError(f"RAG metadata file not found at: {metadata_path}.")
+        try:
+            with open(metadata_path, "r", encoding="utf-8") as f:
+                data_loaded = json.load(f)
+            raw_chunks = _extract_raw_chunks(data_loaded)
+            chunks = [normalize_chunk(c, i) for i, c in enumerate(raw_chunks)]
+        except Exception as e:
+            raise RAGServiceError(f"Failed to load RAG metadata for '{scheme_id}': {e}") from e
+
+    by_id: Dict[str, Dict[str, Any]] = {}
+    for chunk in chunks:
+        cid = chunk.get("id")
+        chunk_id = chunk.get("chunk_id")
+        if cid:
+            by_id[str(cid)] = chunk
+        if chunk_id:
+            by_id[str(chunk_id)] = chunk
+
+    found: List[Dict[str, Any]] = []
+    seen = set()
+    for target_id in chunk_ids:
+        key = str(target_id)
+        if key in by_id and key not in seen:
+            seen.add(key)
+            found.append(by_id[key])
+    return found
+
 def extract_metadata_categories(chunks: List[Dict[str, Any]]) -> Dict[str, List[str]]:
     categories = {}
     for chunk in chunks:

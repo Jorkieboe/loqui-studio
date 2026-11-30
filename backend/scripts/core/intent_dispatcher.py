@@ -1,52 +1,14 @@
 import os
-import json
 import logging
-import urllib.request
-import urllib.error
 from typing import List, Dict, Any, Optional, Tuple
 from dotenv import load_dotenv
 
+from scripts.services.decision_service import evaluate_decision
 from scripts.utils.logger import PipelineLogger
 
 load_dotenv()
 
 logger = logging.getLogger(__name__)
-
-BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-CONFIG_PATH = os.path.join(BACKEND_DIR, "config.json")
-
-def load_jev_config() -> Dict[str, Any]:
-    cfg = {
-        "api_url": "https://api.typesafe.ai/v1/systemone",
-        "model": "jev-latest",
-        "state_key": "state",
-        "schema_key": "questions",
-        "auth_header": "Authorization",
-        "auth_prefix": "Bearer ",
-        "timeout": 15,
-    }
-    if os.path.exists(CONFIG_PATH):
-        try:
-            with open(CONFIG_PATH, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                if isinstance(data.get("jev"), dict):
-                    cfg.update(data["jev"])
-        except Exception as e:
-            logger.warning(f"Failed to load jev config from config.json: {e}")
-
-    env_url = os.environ.get("JEV_API_URL")
-    if env_url:
-        cfg["api_url"] = env_url
-    env_model = os.environ.get("JEV_MODEL")
-    if env_model:
-        cfg["model"] = env_model
-    env_state_key = os.environ.get("JEV_STATE_KEY")
-    if env_state_key:
-        cfg["state_key"] = env_state_key
-    env_schema_key = os.environ.get("JEV_SCHEMA_KEY")
-    if env_schema_key is not None:
-        cfg["schema_key"] = env_schema_key
-    return cfg
 
 def build_intent_tools(
     reactive_nodes: List[Dict[str, Any]],
@@ -202,34 +164,6 @@ def build_intent_state(
     parts.append(f"Latest user message: {user_input}")
     return "\n\n".join(parts)
 
-def extract_jev_selected_option(response_data: Any, choice_key: str = "new_choice_1") -> Optional[str]:
-    if isinstance(response_data, str):
-        return response_data.strip()
-
-    if not isinstance(response_data, dict):
-        return None
-
-    candidates = [
-        response_data.get(choice_key),
-        response_data.get("answers", {}).get(choice_key) if isinstance(response_data.get("answers"), dict) else None,
-        response_data.get("results", {}).get(choice_key) if isinstance(response_data.get("results"), dict) else None,
-        response_data.get("result", {}).get(choice_key) if isinstance(response_data.get("result"), dict) else None,
-        response_data.get("output", {}).get(choice_key) if isinstance(response_data.get("output"), dict) else None,
-        response_data.get("data", {}).get(choice_key) if isinstance(response_data.get("data"), dict) else None,
-        response_data,
-    ]
-
-    for candidate in candidates:
-        if isinstance(candidate, str) and candidate.strip():
-            return candidate.strip()
-        if isinstance(candidate, dict):
-            for key in ("choice", "selected", "selection", "option", "value", "answer", "label", "decision", "output", "result"):
-                val = candidate.get(key)
-                if isinstance(val, str) and val.strip():
-                    return val.strip()
-
-    return None
-
 def resolve_jev_choice(selected_option: Optional[str], option_to_node_id: Dict[str, str]) -> Optional[str]:
     if not selected_option:
         return None
@@ -249,50 +183,6 @@ def resolve_jev_choice(selected_option: Optional[str], option_to_node_id: Dict[s
             return node_id
 
     return None
-
-def call_jev_decision(
-    state: str,
-    jev_schema: Dict[str, Any],
-    api_key: str,
-    api_url: str,
-    model: str = "jev-latest",
-    state_key: str = "state",
-    schema_key: str = "questions",
-    auth_header: str = "Authorization",
-    auth_prefix: str = "Bearer ",
-    timeout: int = 15
-) -> Any:
-    if not api_key:
-        raise ValueError("JEV_API_KEY is missing")
-    if not api_url:
-        raise ValueError("JEV_API_URL is not configured")
-
-    if schema_key:
-        payload = {"model": model, state_key: state, schema_key: jev_schema}
-    else:
-        payload = {"model": model, state_key: state, **jev_schema}
-
-    data = json.dumps(payload).encode("utf-8")
-    headers = {
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-        auth_header: f"{auth_prefix}{api_key}",
-    }
-    req = urllib.request.Request(api_url, data=data, headers=headers, method="POST")
-
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as response:
-            raw_body = response.read().decode("utf-8")
-            return json.loads(raw_body)
-    except urllib.error.HTTPError as e:
-        err_body = ""
-        try:
-            err_body = e.read().decode("utf-8")
-        except Exception:
-            pass
-        raise RuntimeError(f"Jev API HTTP {e.code}: {err_body or e.reason}") from e
-    except Exception as e:
-        raise RuntimeError(f"Jev API request failed: {e}") from e
 
 def _fallback_intent_match(
     user_input: str,
@@ -358,34 +248,22 @@ def evaluate_intent(
     api_key = os.environ.get("JEV_API_KEY")
 
     if api_key:
-        jev_cfg = load_jev_config()
-        api_url = (jev_cfg.get("api_url") or "").strip()
-        if not api_url:
-            msg = "JEV_API_KEY is set, but JEV_API_URL (or config.json jev.api_url) is not configured."
-            PipelineLogger.error(msg)
-            raise RuntimeError(msg)
-
         state = build_intent_state(
             user_input=user_input,
             history=history,
             active_flow=active_flow,
             open_topics=open_topics,
         )
+        question_cfg = jev_schema["new_choice_1"]
 
         try:
-            response_data = call_jev_decision(
-                state=state,
-                jev_schema=jev_schema,
-                api_key=api_key,
-                api_url=api_url,
-                model=jev_cfg.get("model", "jev-latest"),
-                state_key=jev_cfg.get("state_key", "state"),
-                schema_key=jev_cfg.get("schema_key", "questions"),
-                auth_header=jev_cfg.get("auth_header", "Authorization"),
-                auth_prefix=jev_cfg.get("auth_prefix", "Bearer "),
-                timeout=int(jev_cfg.get("timeout", 15)),
+            evaluations = evaluate_decision(
+                instruction=question_cfg["instructions"],
+                choices=question_cfg["criteria"],
+                message=state,
+                question_key="new_choice_1",
             )
-            selected_option = extract_jev_selected_option(response_data)
+            selected_option = evaluations[0]["choice"] if evaluations else None
             resolved_node = resolve_jev_choice(selected_option, option_to_node_id)
 
             if resolved_node:
@@ -395,7 +273,7 @@ def evaluate_intent(
                 return resolved_node
 
             raise RuntimeError(
-                f"Jev returned unrecognized choice '{selected_option}'. Expected one of: {available_options}. Raw response: {response_data}"
+                f"Jev returned unrecognized choice '{selected_option}'. Expected one of: {available_options}. Evaluations: {evaluations}"
             )
         except Exception as e:
             PipelineLogger.error("Jev intent decision failed", e)

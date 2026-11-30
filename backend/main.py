@@ -14,6 +14,7 @@ import socketio
 
 from scripts.api.character import router as character_router, load_character_config_sync
 from scripts.api.conversation import router as conversation_router
+from scripts.api.chat import router as chat_router
 from scripts.db.database import init_db
 from scripts.services.transcription_service import transcribe_audio, load_whisper_async
 from scripts.services.tts_service import synthesize_tts_wav, load_tts_async, is_tts_enabled
@@ -50,6 +51,7 @@ app.add_middleware(
 
 app.include_router(character_router, prefix="/api/characters")
 app.include_router(conversation_router, prefix="/api/conversations")
+app.include_router(chat_router, prefix="/api/chat")
 
 init_db()
 

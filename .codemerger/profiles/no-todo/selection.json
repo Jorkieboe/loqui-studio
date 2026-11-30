@@ -160,5 +160,11 @@
   },
   {
     "path": "frontend/src/components/MetadataFilterEditor.vue"
+  },
+  {
+    "path": "backend/scripts/services/decision_service.py"
+  },
+  {
+    "path": "backend/scripts/api/chat.py"
   }
 ]
