@@ -8,7 +8,7 @@ const props = defineProps({
 const emit = defineEmits(['activeNodeChange'])
 
 const messages     = ref([])
-const sessionState = ref({ active_node_id: null, active_flow_id: 'main', open_topics: [], history: [], last_retrieved_chunks: [] })
+const sessionState = ref({ active_node_id: null, active_flow_id: 'main', open_topics: [], history: [], last_retrieved_chunks: [], bridge_turns: 0 })
 
 watch(
   () => sessionState.value.active_node_id,
@@ -96,6 +96,7 @@ async function send() {
           open_topics: sessionState.value.open_topics || [],
           history: sessionState.value.history,
           last_retrieved_chunks: sessionState.value.last_retrieved_chunks || [],
+          bridge_turns: sessionState.value.bridge_turns || 0,
         },
         user_input: text,
       }),
@@ -122,6 +123,8 @@ async function send() {
         rag_search_query: data.rag_search_query || '',
         system_prompt: data.system_prompt || '',
         user_payload: data.user_payload || '',
+        bridge_turns: data.bridge_turns ?? 0,
+        bridge_redirected: data.bridge_redirected ?? false,
       }
 
       const warningMessages = (data.warnings || []).map(w => ({
@@ -146,6 +149,7 @@ async function send() {
         open_topics: data.debug?.open_topics || [],
         history: [...sessionState.value.history, { role: 'user', text }, { role: 'assistant', text: data.text }],
         last_retrieved_chunks: data.last_retrieved_chunks || data.retrieved_chunks || sessionState.value.last_retrieved_chunks || [],
+        bridge_turns: data.bridge_turns ?? data.debug?.bridge_turns ?? 0,
       }
     }
   } catch (e) {
@@ -158,7 +162,7 @@ async function send() {
 
 function resetChat() {
   messages.value = []
-  sessionState.value = { active_node_id: null, active_flow_id: 'main', open_topics: [], history: [], last_retrieved_chunks: [] }
+  sessionState.value = { active_node_id: null, active_flow_id: 'main', open_topics: [], history: [], last_retrieved_chunks: [], bridge_turns: 0 }
   expandedIndex.value = null
 }
 
@@ -252,6 +256,10 @@ defineExpose({ resetChat })
             <span class="debug-key">RAG Mode:</span>
             <span class="debug-val rag-mode-tag">{{ msg.debug.rag_ext_info || 'disabled' }}</span>
             <span v-if="msg.debug.rag_scheme" class="debug-id-badge">{{ msg.debug.rag_scheme }}</span>
+          </div>
+          <div v-if="msg.debug.bridge_turns || msg.debug.bridge_redirected" class="debug-row">
+            <span class="debug-key">Bridge:</span>
+            <span class="debug-val">{{ msg.debug.bridge_redirected ? 'Redirected' : `Turn ${msg.debug.bridge_turns}` }}</span>
           </div>
           <div v-if="msg.debug.rag_filters && Object.keys(msg.debug.rag_filters).length" class="debug-row debug-row-wrap">
             <span class="debug-key">Metadata Filter:</span>

@@ -384,3 +384,9 @@ Then a new we create a new api route /chat (which will the base for future rest 
 
 ---
 
+## [2026-11-30 18:14:08] • Instruct Input
+
+i think it is a good idea. we use a dropdown to select where to go after a bridge node. so you can edit the code with this plan now. And please explain good what you do
+
+---
+

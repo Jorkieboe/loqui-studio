@@ -81,6 +81,19 @@ const isReactiveNode      = computed(() => selectedNode.value?.node_class === 'r
 const isBridgeNode        = computed(() => selectedNode.value?.type === 'bridge-node')
 const canRenameSelectedNode = computed(() => isBridgeNode.value || isReactiveNode.value || isPromptNode.value)
 
+const bridgeTargetOptions = computed(() => {
+  const currentId = selectedNode.value?.id
+  const list = (prompts.value.var_prompt || []).filter(n => n.id && n.id !== currentId)
+  const reactiveFlows = list.filter(n => n.node_class === 'reactive' && n.mode !== 'standalone')
+  const promptNodes = list.filter(n => n.node_class === 'prompt' && n.type !== 'deflect' && n.type !== 'silence')
+  const flowNodes = list.filter(n => n.node_class === 'flow' && n.type !== 'bridge-node' && n.type !== 'cycle-node')
+  return [
+    ...reactiveFlows.map(n => ({ id: n.id, label: `Flow: ${n.displayName || n.flow_label || n.id}` })),
+    ...promptNodes.map(n => ({ id: n.id, label: `Prompt: ${n.displayName || n.id}` })),
+    ...flowNodes.map(n => ({ id: n.id, label: `Control: ${n.displayName || n.id}` })),
+  ]
+})
+
 const editingNodeTitle = ref(false)
 const nodeTitleInput = ref(null)
 
@@ -106,7 +119,17 @@ async function loadCharacter() {
         do: data.prompts.do?.length ? data.prompts.do : [''],
         "don't": data.prompts["don't"]?.length ? data.prompts["don't"] : [''],
         context: { setting: '', personality: '', background: '', role: '', ...data.prompts.context },
-        var_prompt: data.prompts.var_prompt || [],
+        var_prompt: (data.prompts.var_prompt || []).map(n => {
+          if (n?.type === 'bridge-node') {
+            return {
+              ...n,
+              ext_info: n.ext_info || 'auto',
+              max_turns: n.max_turns ?? 2,
+              redirect_target: n.redirect_target || '',
+            }
+          }
+          return n
+        }),
       }
     }
     if (data.layout) {
@@ -172,7 +195,7 @@ const NODE_DEFAULTS = {
   'silence':             { node_class: 'prompt', displayName: 'Silence',  goal: '', tone: '', example: '', next: [] },
   'start-node':          { node_class: 'flow',   displayName: 'Start',   next: [] },
   'end-node':            { node_class: 'flow',   displayName: 'End',     next: [] },
-  'bridge-node':         { node_class: 'flow',   type: 'bridge-node', displayName: 'Bridge', goal: '', ext_info: 'reuse', next: [] },
+  'bridge-node':         { node_class: 'flow',   type: 'bridge-node', displayName: 'Bridge', goal: '', ext_info: 'auto', max_turns: 2, redirect_target: '', next: [] },
   'loop-node':           { node_class: 'flow',   displayName: 'Loop',    loop_count: 3, next: [] },
   'cycle-node':          { node_class: 'flow',   displayName: 'Cycle',   next: [] },
   'reactive-flow':       { node_class: 'reactive', mode: 'flow', displayName: 'Reactive Flow', trigger_intent: '', flow_label: '', next: [] },
@@ -598,17 +621,30 @@ document.addEventListener("keydown", function (e) {
             <template v-if="isBridgeNode">
               <div class="field">
                 <label>Custom wrap-up directive (optional)</label>
-                <textarea v-model="selectedNode.goal" rows="4" placeholder="Leave blank to use default bridge wrap-up instruction." />
+                <textarea v-model="selectedNode.goal" rows="4" placeholder="Leave blank to use default bridge Q&A and steering instruction." />
+              </div>
+              <div class="field">
+                <label>Max turns before redirect</label>
+                <input type="number" min="0" v-model.number="selectedNode.max_turns" />
+              </div>
+              <p class="field-hint">Answers follow-ups for this many turns. Afterward, redirects if the topic isn't actively continuing.</p>
+              <div class="field">
+                <label>Go to after bridge</label>
+                <select v-model="selectedNode.redirect_target">
+                  <option value="">Auto (open topics or main)</option>
+                  <option v-for="opt in bridgeTargetOptions" :key="opt.id" :value="opt.id">{{ opt.label }}</option>
+                </select>
               </div>
               <div class="field">
                 <label>Information retrieval</label>
                 <select v-model="selectedNode.ext_info">
-                  <option value="reuse">Reuse last info (default)</option>
+                  <option value="auto">Smart (reuse, fetch if needed)</option>
+                  <option value="reuse">Reuse last info</option>
                   <option value="fetch">Fetch fresh info</option>
                   <option value="disabled">Disabled</option>
                 </select>
               </div>
-              <p class="field-hint">Wraps up the sub-flow, reuses external context by default, and prompts the user to return to shelved open topics.</p>
+              <p class="field-hint">Holds the conversation at the end of a flow for follow-up Q&amp;A, then redirects to the selected target.</p>
             </template>
 
             <!-- Flow: start / end / cycle -->

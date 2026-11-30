@@ -7,6 +7,7 @@ class SessionState(BaseModel):
     active_flow_id: Optional[str] = "main"
     open_topics: List[Dict[str, Any]] = Field(default_factory=list)
     last_retrieved_chunks: Optional[List[Any]] = Field(default_factory=list)
+    bridge_turns: int = 0
 
 class DraftConfig(BaseModel):
     info: Dict[str, Any] = Field(default_factory=dict)

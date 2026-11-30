@@ -1,19 +1,23 @@
 from typing import Dict, Any, List, Optional
 from scripts.core.chatsession import traverse_fsm, extract_target, find_node_by_id
 from scripts.core.session_manager import ChatSession
-from scripts.core.intent_dispatcher import evaluate_intent, build_intent_tools
+from scripts.core.intent_dispatcher import evaluate_intent, build_intent_tools, evaluate_bridge_turn
 from scripts.services.rag_service import retrieve_hybrid, extract_metadata_categories, rewrite_query, RAGServiceError
 from scripts.services.llm_service import api_request
 from scripts.utils.config import format_error_for_client
 from scripts.utils.helpers import is_empty_pov, extract_chunk_id_and_text, iter_history_turns
 from scripts.utils.logger import PipelineLogger
 
-def assemble_bridge_directive(open_topics: list) -> str:
-    if open_topics:
-        last_topic = open_topics[-1]
-        label = last_topic.get("flow_label") or last_topic.get("flow_id", "previous topic")
-        return f"Wrap up the current topic concisely, then ask the user if they'd like to return to {label}."
-    return "Conclude the current topic naturally without forcing a question. Do not ask generic helpdesk questions like 'how else can I help' or invent new questions to keep the chat going."
+def assemble_bridge_directive(open_topics: list, custom_goal: str = "", is_final_turn: bool = False) -> str:
+    if custom_goal and custom_goal.strip():
+        return custom_goal.strip()
+    if is_final_turn:
+        if open_topics:
+            last_topic = open_topics[-1]
+            label = last_topic.get("flow_label") or last_topic.get("flow_id", "previous topic")
+            return f"Answer the user's question concisely, then gently ask if they would like to return to {label}."
+        return "Answer the user's question naturally and gently wrap up the current topic without forcing unrelated new questions."
+    return "Stay within the current topic and answer the user's follow-up naturally using the context. Do not force them to wrap up or switch topics yet."
 
 def assemble_system_prompt(
     base_prompt: str,
@@ -86,6 +90,75 @@ def _get_first_non_bridge_child(node: dict, var_prompt: list) -> Optional[dict]:
         return first_child
     return None
 
+def _resolve_bridge_redirect(
+    bridge_node: dict,
+    user_input: str,
+    layout: dict,
+    var_prompt: list,
+    base_prompt: str,
+    setting: str,
+    loop_state: dict,
+    session_instance: Any,
+) -> tuple:
+    redirect_target = (bridge_node.get("redirect_target") or "").strip()
+
+    if redirect_target:
+        target_node = find_node_by_id(var_prompt, redirect_target)
+        if not target_node:
+            raise ValueError(f"Bridge '{bridge_node.get('id')}' redirect_target '{redirect_target}' not found.")
+        if target_node.get("node_class") == "reactive":
+            if target_node.get("mode") == "standalone":
+                session_instance.active_flow_id = "main"
+                return target_node.get("id"), target_node, []
+            session_instance.active_flow_id = target_node.get("id")
+            first_child = _get_first_non_bridge_child(target_node, var_prompt)
+            resolved = first_child if (not target_node.get("goal") and first_child) else target_node
+            child_trans = resolved.get("next", [])
+            possible_next = [extract_target(t) for t in child_trans if extract_target(t)] if isinstance(child_trans, list) else []
+            return resolved.get("id"), resolved, possible_next
+
+        session_instance.active_flow_id = "main"
+        if target_node.get("node_class") == "flow" and target_node.get("type") not in ("end-node", "bridge-node"):
+            return traverse_fsm(
+                user_input=user_input,
+                active_node_id=target_node.get("id"),
+                layout=layout,
+                var_prompt=var_prompt,
+                base_prompt=base_prompt,
+                setting=setting,
+                loop_state=loop_state,
+            )
+        child_trans = target_node.get("next", [])
+        possible_next = [extract_target(t) for t in child_trans if extract_target(t)] if isinstance(child_trans, list) else []
+        return target_node.get("id"), target_node, possible_next
+
+    if session_instance.open_topics:
+        shelved = session_instance.open_topics.pop()
+        flow_id = shelved.get("flow_id") or "main"
+        session_instance.active_flow_id = flow_id
+        flow_root = find_node_by_id(var_prompt, flow_id)
+        resume_target = shelved.get("paused_node_id") or flow_id
+        target_config = find_node_by_id(var_prompt, resume_target) or flow_root
+        if target_config and (target_config.get("type") == "bridge-node" or not target_config.get("goal")):
+            target_config = flow_root or target_config
+        if target_config and not target_config.get("goal"):
+            first_child = _get_first_non_bridge_child(target_config, var_prompt)
+            if first_child:
+                target_config = first_child
+        if target_config:
+            child_trans = target_config.get("next", [])
+            possible_next = [extract_target(t) for t in child_trans if extract_target(t)] if isinstance(child_trans, list) else []
+            return target_config.get("id"), target_config, possible_next
+
+    session_instance.active_flow_id = "main"
+    first_main = next((n for n in var_prompt if n.get("node_class") == "prompt" and n.get("type") != "bridge-node"), None)
+    if first_main:
+        child_trans = first_main.get("next", [])
+        possible_next = [extract_target(t) for t in child_trans if extract_target(t)] if isinstance(child_trans, list) else []
+        return first_main.get("id"), first_main, possible_next
+
+    return bridge_node.get("id"), bridge_node, []
+
 def run_dialogue_pipeline(
     user_input: str,
     active_node_id: str,
@@ -131,27 +204,108 @@ def run_dialogue_pipeline(
     PipelineLogger.llm_status(f"Pipeline evaluated intent: '{intent}', current active_flow: '{session_instance.active_flow_id}'")
 
     bridge_directive = ""
+    bridge_chunk_override = None
+    bridge_redirected = False
+    starting_node = find_node_by_id(var_prompt, active_node_id)
+    was_on_bridge = bool(starting_node and starting_node.get("type") == "bridge-node")
+    rag_scheme_cfg = info.get("rag", {}).get("ragScheme")
+    cached_chunks = getattr(session_instance, "last_retrieved_chunks", []) or []
 
     if intent == "resume_current_flow":
-        next_node_id, active_node_config, possible_next_nodes = traverse_fsm(
-            user_input=user_input,
-            active_node_id=active_node_id,
-            layout=layout,
-            var_prompt=var_prompt,
-            base_prompt=base_prompt,
-            setting=context.get("setting", ""),
-            loop_state=loop_state
-        )
-        if active_node_config and active_node_config.get("type") == "bridge-node":
-            if session_instance.open_topics:
-                bridge_directive = assemble_bridge_directive(session_instance.open_topics)
-            elif active_node_config.get("goal") and active_node_config.get("goal").strip():
-                bridge_directive = active_node_config.get("goal").strip()
+        if was_on_bridge:
+            bridge_node = starting_node
+            max_turns = int(bridge_node.get("max_turns") if bridge_node.get("max_turns") is not None else 2)
+            next_turn_num = (getattr(session_instance, "bridge_turns", 0) or 0) + 1
+            after_max_turns = next_turn_num > max_turns
+            bridge_ext = bridge_node.get("ext_info") or "auto"
+            need_chunk_decision = (bridge_ext == "auto" and bool(rag_scheme_cfg) and bool(cached_chunks))
+
+            bridge_decision = evaluate_bridge_turn(
+                user_input=user_input,
+                history=history,
+                bridge_node=bridge_node,
+                cached_chunks=cached_chunks,
+                bridge_turns=next_turn_num,
+                max_turns=max_turns,
+                after_max_turns=after_max_turns,
+                need_action_decision=True,
+                need_chunk_decision=need_chunk_decision,
+            )
+
+            if bridge_decision["bridge_action"] == "redirect":
+                bridge_redirected = True
+                session_instance.bridge_turns = 0
+                previous_flow = session_instance.active_flow_id
+                next_node_id, active_node_config, possible_next_nodes = _resolve_bridge_redirect(
+                    bridge_node=bridge_node,
+                    user_input=user_input,
+                    layout=layout,
+                    var_prompt=var_prompt,
+                    base_prompt=base_prompt,
+                    setting=context.get("setting", ""),
+                    loop_state=loop_state,
+                    session_instance=session_instance,
+                )
+                PipelineLogger.flow(
+                    f"Bridge '{bridge_node.get('id')}' redirected after turn {next_turn_num} "
+                    f"(max_turns={max_turns}): flow '{previous_flow}' -> '{session_instance.active_flow_id}', node -> '{next_node_id}'"
+                )
             else:
-                bridge_directive = assemble_bridge_directive([])
-            previous_flow = session_instance.active_flow_id
-            session_instance.active_flow_id = "main"
-            PipelineLogger.flow(f"Flow transition via bridge '{active_node_config.get('id')}': '{previous_flow}' -> 'main'")
+                active_node_config = bridge_node
+                next_node_id = bridge_node.get("id")
+                redirect_target = (bridge_node.get("redirect_target") or "").strip()
+                possible_next_nodes = [redirect_target] if redirect_target else []
+                session_instance.bridge_turns = next_turn_num
+                if need_chunk_decision:
+                    bridge_chunk_override = bridge_decision["chunk_mode"]
+                bridge_directive = assemble_bridge_directive(
+                    session_instance.open_topics,
+                    custom_goal=bridge_node.get("goal") or "",
+                    is_final_turn=(next_turn_num >= max_turns),
+                )
+                PipelineLogger.flow(
+                    f"Staying on bridge '{next_node_id}' (turn {next_turn_num}/{max_turns}, "
+                    f"chunk_mode={bridge_chunk_override or bridge_ext})"
+                )
+        else:
+            next_node_id, active_node_config, possible_next_nodes = traverse_fsm(
+                user_input=user_input,
+                active_node_id=active_node_id,
+                layout=layout,
+                var_prompt=var_prompt,
+                base_prompt=base_prompt,
+                setting=context.get("setting", ""),
+                loop_state=loop_state
+            )
+            if active_node_config and active_node_config.get("type") == "bridge-node":
+                session_instance.bridge_turns = 1
+                max_turns = int(active_node_config.get("max_turns") if active_node_config.get("max_turns") is not None else 2)
+                bridge_ext = active_node_config.get("ext_info") or "auto"
+                need_chunk_decision = (bridge_ext == "auto" and bool(rag_scheme_cfg) and bool(cached_chunks))
+                if need_chunk_decision:
+                    bridge_decision = evaluate_bridge_turn(
+                        user_input=user_input,
+                        history=history,
+                        bridge_node=active_node_config,
+                        cached_chunks=cached_chunks,
+                        bridge_turns=1,
+                        max_turns=max_turns,
+                        after_max_turns=False,
+                        need_action_decision=False,
+                        need_chunk_decision=True,
+                    )
+                    bridge_chunk_override = bridge_decision["chunk_mode"]
+                bridge_directive = assemble_bridge_directive(
+                    session_instance.open_topics,
+                    custom_goal=active_node_config.get("goal") or "",
+                    is_final_turn=(1 >= max_turns),
+                )
+                PipelineLogger.flow(
+                    f"Entered bridge '{active_node_config.get('id')}' in flow '{session_instance.active_flow_id}' "
+                    f"(turn 1/{max_turns})"
+                )
+            else:
+                session_instance.bridge_turns = 0
     else:
         matched_node = find_node_by_id(reactive_nodes, intent)
         if matched_node and matched_node.get("mode") == "standalone":
@@ -163,7 +317,9 @@ def run_dialogue_pipeline(
                 (i for i, t in enumerate(session_instance.open_topics) if t.get("flow_id") == intent),
                 None
             )
-            _shelve_active_flow(session_instance, reactive_nodes, intent, active_node_id)
+            if not was_on_bridge:
+                _shelve_active_flow(session_instance, reactive_nodes, intent, active_node_id)
+            session_instance.bridge_turns = 0
             previous_flow = session_instance.active_flow_id
             session_instance.active_flow_id = intent
             if shelved_idx is not None:
@@ -191,6 +347,7 @@ def run_dialogue_pipeline(
             child_trans = active_node_config.get("next", [])
             possible_next_nodes = [t.get("target") for t in child_trans if isinstance(t, dict) and t.get("target")]
         else:
+            session_instance.bridge_turns = 0
             next_node_id, active_node_config, possible_next_nodes = traverse_fsm(
                 user_input=user_input,
                 active_node_id=active_node_id,
@@ -233,8 +390,16 @@ def run_dialogue_pipeline(
                 metadata_filters[k] = v
 
     is_bridge = active_node_config.get("type") == "bridge-node" if active_node_config else False
-    if is_bridge and (not ext_info or ext_info == "disabled"):
-        ext_info = "reuse"
+    if is_bridge:
+        if not ext_info:
+            ext_info = "auto"
+        if ext_info == "auto":
+            if bridge_chunk_override in ("reuse", "fetch"):
+                ext_info = bridge_chunk_override
+            elif getattr(session_instance, "last_retrieved_chunks", None):
+                ext_info = "reuse"
+            else:
+                ext_info = "fetch"
 
     PipelineLogger.llm_status(f"Pipeline Active Node: {executed_node_id}, ext_info: {ext_info}, rag_scheme: {rag_scheme}")
 
@@ -266,6 +431,8 @@ def run_dialogue_pipeline(
             PipelineLogger.rag("Executing Retrieval-Augmented Generation (RAG)")
             try:
                 node_goal = active_node_config.get("goal", "") if active_node_config else ""
+                if is_bridge and not node_goal:
+                    node_goal = active_node_config.get("displayName", "")
                 search_query = rewrite_query(user_input, history, current_goal=node_goal)
                 PipelineLogger.rag(f"Combined RAG search query: '{search_query}'")
 
@@ -378,5 +545,7 @@ def run_dialogue_pipeline(
         "rag_search_query": search_query,
         "rag_errors": rag_errors,
         "system_prompt": system_prompt,
-        "user_payload": user_payload
+        "user_payload": user_payload,
+        "bridge_turns": getattr(session_instance, "bridge_turns", 0),
+        "bridge_redirected": bridge_redirected
     }

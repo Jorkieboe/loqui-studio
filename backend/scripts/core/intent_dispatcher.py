@@ -3,7 +3,8 @@ import logging
 from typing import List, Dict, Any, Optional, Tuple
 from dotenv import load_dotenv
 
-from scripts.services.decision_service import evaluate_decision
+from scripts.services.decision_service import evaluate_decision, evaluate_decisions
+from scripts.utils.helpers import extract_chunk_id_and_text
 from scripts.utils.logger import PipelineLogger
 
 load_dotenv()
@@ -289,3 +290,103 @@ def evaluate_intent(
         f"JEV_API_KEY not found in environment. Intent Dispatcher fallback evaluated: '{fallback_intent}' | Options: {available_options}"
     )
     return fallback_intent
+
+def evaluate_bridge_turn(
+    user_input: str,
+    history: List[Dict[str, Any]],
+    bridge_node: Dict[str, Any],
+    cached_chunks: Optional[List[Dict[str, Any]]] = None,
+    bridge_turns: int = 1,
+    max_turns: int = 2,
+    after_max_turns: bool = False,
+    need_action_decision: bool = True,
+    need_chunk_decision: bool = False,
+) -> Dict[str, str]:
+    result = {"bridge_action": "continue", "chunk_mode": "reuse" if cached_chunks else "fetch"}
+    if not need_action_decision and not need_chunk_decision:
+        return result
+
+    parts = [
+        f"Current bridge node: {bridge_node.get('displayName') or bridge_node.get('id')}",
+        f"Bridge turn: {bridge_turns} (max_turns: {max_turns}, exceeded: {after_max_turns})",
+    ]
+
+    recent_turns = []
+    if history:
+        for turn in history[-4:]:
+            if isinstance(turn, dict):
+                role = turn.get("role", "user")
+                if role == "character":
+                    role = "assistant"
+                content = (turn.get("content") or turn.get("text") or "").strip()
+                if content:
+                    recent_turns.append(f"{role}: {content}")
+            elif isinstance(turn, str) and turn.strip():
+                recent_turns.append(f"user: {turn.strip()}")
+    if recent_turns:
+        parts.append("Recent conversation:\n" + "\n".join(recent_turns))
+
+    if need_chunk_decision and cached_chunks:
+        chunk_lines = []
+        for idx, chunk in enumerate(cached_chunks, start=1):
+            cid, text_val = extract_chunk_id_and_text(chunk, default_id=f"chunk_{idx}")
+            title = ""
+            if isinstance(chunk, dict):
+                meta = chunk.get("metadata") if isinstance(chunk.get("metadata"), dict) else {}
+                title = meta.get("title") or chunk.get("title") or ""
+            header = f"[{cid}] {title}".strip() if title else f"[{cid}]"
+            chunk_lines.append(f"- {header}: {text_val[:300]}")
+        parts.append("Currently cached chunks:\n" + "\n".join(chunk_lines))
+
+    parts.append(f"Latest user message: {user_input}")
+    state = "\n\n".join(parts)
+
+    questions: Dict[str, Dict[str, Any]] = {}
+    if need_action_decision:
+        if after_max_turns:
+            action_criteria = {
+                "continue": "The conversation on this specific topic is still actively going because the user asked a clear, concrete follow-up question.",
+                "redirect": "The conversation on this topic is winding down, answered, passive (e.g. thanks, okay, short reaction), or ready to move on.",
+            }
+            action_instruction = "Max follow-up turns on this topic have been reached. Is the user still actively asking a follow-up question, or should the conversation redirect?"
+        else:
+            action_criteria = {
+                "continue": "The user is asking a follow-up question or continuing to engage with the current topic.",
+                "redirect": "The user is clearly finished with this topic, saying thanks/okay/goodbye, or signaling they want to move on.",
+            }
+            action_instruction = "Should the assistant stay on the current topic to answer the user's follow-up, or redirect onward?"
+        questions["bridge_action"] = {
+            "type": "choice",
+            "instructions": action_instruction,
+            "criteria": action_criteria,
+        }
+
+    if need_chunk_decision:
+        questions["chunk_mode"] = {
+            "type": "choice",
+            "instructions": "Can the user's latest message be answered using the currently cached chunks, or should new chunks be fetched?",
+            "criteria": {
+                "reuse": "The currently cached chunks contain enough information to answer the user's message, or no new factual lookup is needed.",
+                "fetch": "The user is asking for new facts, a different option/place, or specific details missing from the currently cached chunks.",
+            },
+        }
+
+    evaluations = evaluate_decisions(questions=questions, message=state)
+    if need_action_decision:
+        action_eval = evaluations.get("bridge_action") or []
+        chosen_action = (action_eval[0].get("choice") or "").strip().lower() if action_eval else ""
+        if chosen_action in ("continue", "redirect"):
+            result["bridge_action"] = chosen_action
+        else:
+            raise RuntimeError(f"Jev returned unrecognized bridge_action '{chosen_action}': {action_eval}")
+
+    if need_chunk_decision:
+        chunk_eval = evaluations.get("chunk_mode") or []
+        chosen_chunk = (chunk_eval[0].get("choice") or "").strip().lower() if chunk_eval else ""
+        if chosen_chunk in ("reuse", "fetch"):
+            result["chunk_mode"] = chosen_chunk
+        else:
+            raise RuntimeError(f"Jev returned unrecognized chunk_mode '{chosen_chunk}': {chunk_eval}")
+
+    PipelineLogger.llm_status(f"Jev Bridge Evaluator result: {result} (after_max_turns={after_max_turns})")
+    return result

@@ -163,3 +163,27 @@ def evaluate_decision(
     }
     raw_response = call_jev(state=message, questions=questions)
     return parse_jev_evaluations(raw_response, question_key)
+
+def evaluate_decisions(
+    questions: Dict[str, Dict[str, Any]],
+    message: str,
+) -> Dict[str, List[Dict[str, Any]]]:
+    if not questions:
+        raise ValueError("questions must not be empty")
+
+    normalized_questions: Dict[str, Dict[str, Any]] = {}
+    for q_key, q_cfg in questions.items():
+        criteria = _normalize_choices(q_cfg.get("criteria", {}))
+        if not criteria:
+            raise ValueError(f"choices for '{q_key}' must not be empty")
+        normalized_questions[q_key] = {
+            "type": q_cfg.get("type", "choice"),
+            "instructions": q_cfg.get("instructions", ""),
+            "criteria": criteria,
+        }
+
+    raw_response = call_jev(state=message, questions=normalized_questions)
+    return {
+        q_key: parse_jev_evaluations(raw_response, q_key)
+        for q_key in normalized_questions
+    }
