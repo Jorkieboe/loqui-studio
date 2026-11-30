@@ -372,3 +372,15 @@ In characterEditorView, there are no longer two testchatpanel. But that means th
 
 ---
 
+## [2026-11-30 14:43:44] • Instruct Input
+
+in test_jev_pin_results is a script that uses jev to compare to the chunks to the output and decide which chunk is used. I want to move that script into the application.
+
+We need a new service 'decision_service.py' Here a single call to jev is placed. We can remove that code from intnet_dispatcher and make the calls centrialized here.
+
+The service is a barebone call function llm services. the function takes a parameters, the instruction, choices, current message to judge. and then it returns the full array with evaluations for each answer. for might be in the future if multiple options are chosen for some reason. 
+
+Then a new we create a new api route /chat (which will the base for future rest api chatting) . We use use the route /chat/eval_message that takes the ids of rag chunks received with the chatoutput + response and conversation id to match character. And return the metadata of that chunk.
+
+---
+

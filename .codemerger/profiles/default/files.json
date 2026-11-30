@@ -3,6 +3,8 @@
     "backend/assets/characters/henk_de_bredanaar/info.json",
     "backend/assets/characters/henk_de_bredanaar/layout.json",
     "backend/assets/characters/henk_de_bredanaar/prompts.yaml",
+    "backend/assets/rag_schemes/breda/db_metadata.json",
+    "backend/scripts/test_jev_pin_results.py",
     "backend/scripts/utils/config.py",
     "backend/scripts/utils/helpers.py"
   ]

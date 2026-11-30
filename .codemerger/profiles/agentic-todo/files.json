@@ -9,6 +9,7 @@
     "backend/scripts/core/intent_dispatcher.py",
     "backend/scripts/core/validation.py",
     "backend/scripts/test_intent_jev.py",
+    "backend/scripts/test_jev_pin_results.py",
     "backend/scripts/test_rag.py",
     "backend/scripts/test_tts.py",
     "backend/scripts/tests/test_phase1_schemas.py",

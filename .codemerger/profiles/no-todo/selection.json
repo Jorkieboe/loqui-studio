@@ -148,5 +148,17 @@
   },
   {
     "path": "backend/scripts/utils/helpers.py"
+  },
+  {
+    "path": "backend/scripts/core/intent_dispatcher.py"
+  },
+  {
+    "path": "backend/scripts/core/validation.py"
+  },
+  {
+    "path": "backend/scripts/test_jev_pin_results.py"
+  },
+  {
+    "path": "frontend/src/components/MetadataFilterEditor.vue"
   }
 ]
