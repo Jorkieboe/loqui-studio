@@ -8,7 +8,7 @@ const props = defineProps({
 const emit = defineEmits(['activeNodeChange'])
 
 const messages     = ref([])
-const sessionState = ref({ active_node_id: null, active_flow_id: 'main', open_topics: [], history: [], last_retrieved_chunks: [], bridge_turns: 0 })
+const sessionState = ref({ active_node_id: null, active_flow_id: 'main', open_topics: [], history: [], last_retrieved_chunks: [], bridge_turns: 0, seen_chunk_counts: {}, last_rag_mode: null })
 
 watch(
   () => sessionState.value.active_node_id,
@@ -97,6 +97,8 @@ async function send() {
           history: sessionState.value.history,
           last_retrieved_chunks: sessionState.value.last_retrieved_chunks || [],
           bridge_turns: sessionState.value.bridge_turns || 0,
+          seen_chunk_counts: sessionState.value.seen_chunk_counts || {},
+          last_rag_mode: sessionState.value.last_rag_mode || null,
         },
         user_input: text,
       }),
@@ -150,6 +152,8 @@ async function send() {
         history: [...sessionState.value.history, { role: 'user', text }, { role: 'assistant', text: data.text }],
         last_retrieved_chunks: data.last_retrieved_chunks || data.retrieved_chunks || sessionState.value.last_retrieved_chunks || [],
         bridge_turns: data.bridge_turns ?? data.debug?.bridge_turns ?? 0,
+        seen_chunk_counts: data.seen_chunk_counts || data.debug?.seen_chunk_counts || sessionState.value.seen_chunk_counts || {},
+        last_rag_mode: data.last_rag_mode ?? data.debug?.last_rag_mode ?? null,
       }
     }
   } catch (e) {
@@ -162,7 +166,7 @@ async function send() {
 
 function resetChat() {
   messages.value = []
-  sessionState.value = { active_node_id: null, active_flow_id: 'main', open_topics: [], history: [], last_retrieved_chunks: [], bridge_turns: 0 }
+  sessionState.value = { active_node_id: null, active_flow_id: 'main', open_topics: [], history: [], last_retrieved_chunks: [], bridge_turns: 0, seen_chunk_counts: {}, last_rag_mode: null }
   expandedIndex.value = null
 }
 

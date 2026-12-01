@@ -4,7 +4,6 @@ from typing import List, Dict, Any, Optional, Tuple
 from dotenv import load_dotenv
 
 from scripts.services.decision_service import evaluate_decision, evaluate_decisions
-from scripts.utils.helpers import extract_chunk_id_and_text
 from scripts.utils.logger import PipelineLogger
 
 load_dotenv()
@@ -295,20 +294,21 @@ def evaluate_bridge_turn(
     user_input: str,
     history: List[Dict[str, Any]],
     bridge_node: Dict[str, Any],
-    cached_chunks: Optional[List[Dict[str, Any]]] = None,
+    last_rag_mode: Optional[str] = None,
     bridge_turns: int = 1,
     max_turns: int = 2,
     after_max_turns: bool = False,
     need_action_decision: bool = True,
     need_chunk_decision: bool = False,
 ) -> Dict[str, str]:
-    result = {"bridge_action": "continue", "chunk_mode": "reuse" if cached_chunks else "fetch"}
+    result = {"bridge_action": "continue", "chunk_mode": "reuse"}
     if not need_action_decision and not need_chunk_decision:
         return result
 
     parts = [
         f"Current bridge node: {bridge_node.get('displayName') or bridge_node.get('id')}",
         f"Bridge turn: {bridge_turns} (max_turns: {max_turns}, exceeded: {after_max_turns})",
+        f"Last turn RAG mode: {last_rag_mode or 'none'}",
     ]
 
     recent_turns = []
@@ -326,18 +326,6 @@ def evaluate_bridge_turn(
     if recent_turns:
         parts.append("Recent conversation:\n" + "\n".join(recent_turns))
 
-    if need_chunk_decision and cached_chunks:
-        chunk_lines = []
-        for idx, chunk in enumerate(cached_chunks, start=1):
-            cid, text_val = extract_chunk_id_and_text(chunk, default_id=f"chunk_{idx}")
-            title = ""
-            if isinstance(chunk, dict):
-                meta = chunk.get("metadata") if isinstance(chunk.get("metadata"), dict) else {}
-                title = meta.get("title") or chunk.get("title") or ""
-            header = f"[{cid}] {title}".strip() if title else f"[{cid}]"
-            chunk_lines.append(f"- {header}: {text_val[:300]}")
-        parts.append("Currently cached chunks:\n" + "\n".join(chunk_lines))
-
     parts.append(f"Latest user message: {user_input}")
     state = "\n\n".join(parts)
 
@@ -345,16 +333,16 @@ def evaluate_bridge_turn(
     if need_action_decision:
         if after_max_turns:
             action_criteria = {
-                "continue": "The conversation on this specific topic is still actively going because the user asked a clear, concrete follow-up question.",
-                "redirect": "The conversation on this topic is winding down, answered, passive (e.g. thanks, okay, short reaction), or ready to move on.",
+                "continue": "The user is still actively engaging with this topic by asking a concrete follow-up question, rejecting a suggestion, or stating a new preference/constraint to get a better match.",
+                "redirect": "The conversation on this topic is winding down, satisfied, passive (e.g. thanks, okay, short reaction), or ready to move on.",
             }
-            action_instruction = "Max follow-up turns on this topic have been reached. Is the user still actively asking a follow-up question, or should the conversation redirect?"
+            action_instruction = "Max follow-up turns on this topic have been reached. Is the user still actively continuing or refining their request on this topic, or should the conversation redirect?"
         else:
             action_criteria = {
-                "continue": "The user is asking a follow-up question or continuing to engage with the current topic.",
+                "continue": "The user is asking a follow-up question, rejecting a suggestion, refining their preferences, or continuing to engage with the current topic.",
                 "redirect": "The user is clearly finished with this topic, saying thanks/okay/goodbye, or signaling they want to move on.",
             }
-            action_instruction = "Should the assistant stay on the current topic to answer the user's follow-up, or redirect onward?"
+            action_instruction = "Should the assistant stay on the current topic to handle the user's follow-up or preference, or redirect onward?"
         questions["bridge_action"] = {
             "type": "choice",
             "instructions": action_instruction,
@@ -364,10 +352,10 @@ def evaluate_bridge_turn(
     if need_chunk_decision:
         questions["chunk_mode"] = {
             "type": "choice",
-            "instructions": "Can the user's latest message be answered using the currently cached chunks, or should new chunks be fetched?",
+            "instructions": "Based on the recent conversation, the assistant's previous answer, the last turn's RAG mode, and the user's latest message, should cached knowledge be reused or should new knowledge be fetched?",
             "criteria": {
-                "reuse": "The currently cached chunks contain enough information to answer the user's message, or no new factual lookup is needed.",
-                "fetch": "The user is asking for new facts, a different option/place, or specific details missing from the currently cached chunks.",
+                "reuse": "The user is continuing on the same option or topic the assistant already addressed (especially when the last turn ran 'fetch'), or is only making a brief reaction or closing remark.",
+                "fetch": "The user rejects the assistant's suggestion, asks for more or different options, names a new place or topic, introduces a new constraint/preference not covered in the assistant's previous reply, or the assistant previously indicated it lacked the info (especially when the last turn was 'reuse').",
             },
         }
 

@@ -8,6 +8,8 @@ class SessionState(BaseModel):
     open_topics: List[Dict[str, Any]] = Field(default_factory=list)
     last_retrieved_chunks: Optional[List[Any]] = Field(default_factory=list)
     bridge_turns: int = 0
+    seen_chunk_counts: Dict[str, int] = Field(default_factory=dict)
+    last_rag_mode: Optional[str] = None
 
 class DraftConfig(BaseModel):
     info: Dict[str, Any] = Field(default_factory=dict)

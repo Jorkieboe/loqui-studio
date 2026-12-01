@@ -11,13 +11,14 @@ from scripts.utils.logger import PipelineLogger
 def assemble_bridge_directive(open_topics: list, custom_goal: str = "", is_final_turn: bool = False) -> str:
     if custom_goal and custom_goal.strip():
         return custom_goal.strip()
+    grounding_note = " Only suggest specific alternatives, categories, or venues that are present in the Reference Knowledge; otherwise ask an open preference question without inventing options."
     if is_final_turn:
         if open_topics:
             last_topic = open_topics[-1]
             label = last_topic.get("flow_label") or last_topic.get("flow_id", "previous topic")
-            return f"Answer the user's question concisely, then gently ask if they would like to return to {label}."
-        return "Answer the user's question naturally and gently wrap up the current topic without forcing unrelated new questions."
-    return "Stay within the current topic and answer the user's follow-up naturally using the context. Do not force them to wrap up or switch topics yet."
+            return f"Respond concisely using the Reference Knowledge, then gently ask if they would like to return to {label}.{grounding_note}"
+        return f"Respond naturally using the Reference Knowledge and gently wrap up the current topic without forcing unrelated new questions.{grounding_note}"
+    return f"Stay within the current topic and respond to the user's follow-up or preference using the Reference Knowledge. Do not force them to wrap up or switch topics yet.{grounding_note}"
 
 def assemble_system_prompt(
     base_prompt: str,
@@ -210,6 +211,7 @@ def run_dialogue_pipeline(
     was_on_bridge = bool(starting_node and starting_node.get("type") == "bridge-node")
     rag_scheme_cfg = info.get("rag", {}).get("ragScheme")
     cached_chunks = getattr(session_instance, "last_retrieved_chunks", []) or []
+    last_rag_mode = getattr(session_instance, "last_rag_mode", None)
 
     if intent == "resume_current_flow":
         if was_on_bridge:
@@ -224,7 +226,7 @@ def run_dialogue_pipeline(
                 user_input=user_input,
                 history=history,
                 bridge_node=bridge_node,
-                cached_chunks=cached_chunks,
+                last_rag_mode=last_rag_mode,
                 bridge_turns=next_turn_num,
                 max_turns=max_turns,
                 after_max_turns=after_max_turns,
@@ -287,7 +289,7 @@ def run_dialogue_pipeline(
                         user_input=user_input,
                         history=history,
                         bridge_node=active_node_config,
-                        cached_chunks=cached_chunks,
+                        last_rag_mode=last_rag_mode,
                         bridge_turns=1,
                         max_turns=max_turns,
                         after_max_turns=False,
@@ -440,14 +442,26 @@ def run_dialogue_pipeline(
                 if is_empty_pov(pov):
                     pov = "None"
                 chunksize = rag_settings.get("chunksize", 4)
+                seen_chunk_counts = getattr(session_instance, "seen_chunk_counts", None)
+                if not isinstance(seen_chunk_counts, dict):
+                    seen_chunk_counts = {}
+                    session_instance.seen_chunk_counts = seen_chunk_counts
+
                 retrieved_chunks = retrieve_hybrid(
                     search_query,
                     rag_scheme,
                     pov,
                     chunksize,
                     metadata_filters=metadata_filters,
+                    seen_chunk_counts=seen_chunk_counts,
+                    raw_user_query=user_input,
                 )
                 session_instance.last_retrieved_chunks = retrieved_chunks
+                for chunk in retrieved_chunks:
+                    cid, _ = extract_chunk_id_and_text(chunk)
+                    if cid:
+                        cid_str = str(cid)
+                        seen_chunk_counts[cid_str] = int(seen_chunk_counts.get(cid_str, 0) or 0) + 1
             except RAGServiceError as rag_err:
                 PipelineLogger.error("RAG retrieval failed; skipping retrieval", rag_err)
                 retrieved_chunks = []
@@ -458,6 +472,8 @@ def run_dialogue_pipeline(
                         "Something went wrong with the knowledge base (RAG), so retrieval was skipped. Please contact the developer."
                     )
                 )
+
+    session_instance.last_rag_mode = ext_info
 
     if retrieved_chunks:
         rag_context_text = "Retrieved Chunks:\n"
@@ -547,5 +563,7 @@ def run_dialogue_pipeline(
         "system_prompt": system_prompt,
         "user_payload": user_payload,
         "bridge_turns": getattr(session_instance, "bridge_turns", 0),
-        "bridge_redirected": bridge_redirected
+        "bridge_redirected": bridge_redirected,
+        "seen_chunk_counts": getattr(session_instance, "seen_chunk_counts", {}),
+        "last_rag_mode": getattr(session_instance, "last_rag_mode", None)
     }

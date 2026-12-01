@@ -319,6 +319,8 @@ async def test_draft(payload: dict):
     active_flow_id = session_state.get("active_flow_id", "main")
     open_topics = session_state.get("open_topics", [])
     bridge_turns = int(session_state.get("bridge_turns", 0) or 0)
+    seen_chunk_counts = session_state.get("seen_chunk_counts", {}) or {}
+    last_rag_mode = session_state.get("last_rag_mode")
 
     try:
         from scripts.core.session_manager import ChatSession
@@ -329,7 +331,9 @@ async def test_draft(payload: dict):
             active_flow_id=active_flow_id,
             open_topics=open_topics,
             last_retrieved_chunks=session_state.get("last_retrieved_chunks", []) or [],
-            bridge_turns=bridge_turns
+            bridge_turns=bridge_turns,
+            seen_chunk_counts=seen_chunk_counts,
+            last_rag_mode=last_rag_mode
         )
         pipeline_result = run_dialogue_pipeline(
             user_input=user_input,
@@ -378,7 +382,9 @@ async def test_draft(payload: dict):
             "system_prompt": pipeline_result.get("system_prompt", ""),
             "user_payload": pipeline_result.get("user_payload", ""),
             "bridge_turns": pipeline_result.get("bridge_turns", 0),
-            "bridge_redirected": pipeline_result.get("bridge_redirected", False)
+            "bridge_redirected": pipeline_result.get("bridge_redirected", False),
+            "seen_chunk_counts": pipeline_result.get("seen_chunk_counts", {}),
+            "last_rag_mode": pipeline_result.get("last_rag_mode")
         }
 
         return {
@@ -395,6 +401,8 @@ async def test_draft(payload: dict):
             "chunks": chunks_formatted,
             "bridge_turns": pipeline_result.get("bridge_turns", 0),
             "bridge_redirected": pipeline_result.get("bridge_redirected", False),
+            "seen_chunk_counts": pipeline_result.get("seen_chunk_counts", {}),
+            "last_rag_mode": pipeline_result.get("last_rag_mode"),
             "warnings": pipeline_result.get("rag_errors", []),
             "debug": debug_payload
         }

@@ -11,7 +11,9 @@ class ChatSession:
         active_flow_id="main",
         open_topics=None,
         last_retrieved_chunks=None,
-        bridge_turns=0
+        bridge_turns=0,
+        seen_chunk_counts=None,
+        last_rag_mode=None
     ):
         self.character_id = character_id
         self.history = history if history is not None else []
@@ -24,6 +26,8 @@ class ChatSession:
         self.open_topics = open_topics if open_topics is not None else []
         self.last_retrieved_chunks = last_retrieved_chunks if last_retrieved_chunks is not None else []
         self.bridge_turns = bridge_turns if bridge_turns is not None else 0
+        self.seen_chunk_counts = dict(seen_chunk_counts) if isinstance(seen_chunk_counts, dict) else {}
+        self.last_rag_mode = last_rag_mode
 
 class Session:
     def __init__(self, session_id):

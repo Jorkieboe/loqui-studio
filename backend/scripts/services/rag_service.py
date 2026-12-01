@@ -400,7 +400,9 @@ def retrieve_hybrid(
     scheme_id: str,
     pov_filter: str = "all",
     top_k: int = 4,
-    metadata_filters: Optional[Dict[str, Any]] = None
+    metadata_filters: Optional[Dict[str, Any]] = None,
+    seen_chunk_counts: Optional[Dict[str, int]] = None,
+    raw_user_query: Optional[str] = None
 ) -> List[Dict[str, Any]]:
     global _index_cache
     if not scheme_id:
@@ -558,6 +560,51 @@ def retrieve_hybrid(
     add_to_rrf(bm25_hits)
     if not skip_pov:
         add_to_rrf(pov_hits)
+
+    if seen_chunk_counts:
+        check_query = raw_user_query if raw_user_query is not None else query
+        check_lower = check_query.strip().lower()
+        raw_tokens = remove_stop_words(check_query)
+        raw_bm25_by_id: Dict[str, float] = {}
+        if raw_tokens:
+            raw_scores = bm25_engine.get_scores(raw_tokens)
+            for chunk_item, raw_score in zip(chunks_pool, raw_scores):
+                raw_bm25_by_id[str(chunk_item.get("id", "chunk_unknown"))] = float(raw_score)
+
+        max_unseen_bm25 = max(
+            (
+                score for cid, score in raw_bm25_by_id.items()
+                if int(seen_chunk_counts.get(cid, 0) or 0) == 0
+            ),
+            default=0.0,
+        )
+
+        deprioritized_ids = []
+        protected_ids = []
+        for chunk_id, entry in rrf_scores.items():
+            cid_str = str(chunk_id)
+            seen_count = int(seen_chunk_counts.get(cid_str, 0) or 0)
+            if seen_count <= 0:
+                continue
+
+            chunk_obj = entry["chunk"]
+            meta = chunk_obj.get("metadata") if isinstance(chunk_obj.get("metadata"), dict) else {}
+            title_val = str(meta.get("title") or chunk_obj.get("title") or "").strip().lower()
+            title_match = bool(title_val and len(title_val) >= 3 and title_val in check_lower)
+            chunk_raw_bm25 = raw_bm25_by_id.get(cid_str, 0.0)
+            is_specific_match = title_match or (chunk_raw_bm25 > 0.0 and chunk_raw_bm25 > max_unseen_bm25 * 1.25)
+
+            if is_specific_match:
+                entry["score"] *= 0.95
+                protected_ids.append(cid_str)
+            else:
+                entry["score"] *= (0.45 ** seen_count)
+                deprioritized_ids.append(f"{cid_str}(x{seen_count})")
+
+        if deprioritized_ids or protected_ids:
+            PipelineLogger.rag(
+                f"Session chunk deprioritization applied | deprioritized={deprioritized_ids} | protected={protected_ids}"
+            )
 
     sorted_rrf = sorted(rrf_scores.values(), key=lambda x: x["score"], reverse=True)
     PipelineLogger.rag(f"Reciprocal Rank Fusion computed for {len(rrf_scores)} unique chunks.")
