@@ -372,10 +372,22 @@ def evaluate_bridge_turn(
     if need_chunk_decision:
         questions["chunk_mode"] = {
             "type": "choice",
-            "instructions": "Based on the recent conversation, the assistant's previous answer, the last turn's RAG mode, and the user's latest message, should cached knowledge be reused or should new knowledge be fetched?",
+            "instructions": (
+                "Decide whether to reuse cached knowledge ('reuse') or fetch new knowledge ('fetch'). "
+                "Positively favor 'reuse' whenever the user is deepening or asking follow-up questions about the current topic, place, or option "
+                "(especially when the last turn ran 'fetch'). Only choose 'fetch' if the user switches to a different topic/option, rejects the current suggestion, "
+                "or the assistant previously indicated it lacked the information."
+            ),
             "criteria": {
-                "reuse": "The user is continuing on the same option or topic the assistant already addressed (especially when the last turn ran 'fetch'), or is only making a brief reaction or closing remark.",
-                "fetch": "The user rejects the assistant's suggestion, asks for more or different options, names a new place or topic, introduces a new constraint/preference not covered in the assistant's previous reply, or the assistant previously indicated it lacked the info (especially when the last turn was 'reuse').",
+                "reuse": (
+                    "The user is deepening, exploring, or asking follow-up details (e.g. who, when, where, why, or how) about the same topic, place, or option "
+                    "already being discussed (especially when the last turn ran 'fetch'), OR is only making a brief reaction or closing remark."
+                ),
+                "fetch": (
+                    "The user rejects the assistant's suggestion, asks for different or additional options, names a new place or topic, "
+                    "introduces a new preference/constraint for a different recommendation, or the assistant previously stated it lacked the information "
+                    "(especially when the last turn was 'reuse')."
+                ),
             },
         }
 

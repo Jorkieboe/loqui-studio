@@ -13,7 +13,10 @@ class ChatSession:
         last_retrieved_chunks=None,
         bridge_turns=0,
         seen_chunk_counts=None,
-        last_rag_mode=None
+        last_rag_mode=None,
+        optional_last_turn_by_node=None,
+        optional_last_any_turn=None,
+        optional_global_blocked_until=None
     ):
         self.character_id = character_id
         self.history = history if history is not None else []
@@ -28,6 +31,9 @@ class ChatSession:
         self.bridge_turns = bridge_turns if bridge_turns is not None else 0
         self.seen_chunk_counts = dict(seen_chunk_counts) if isinstance(seen_chunk_counts, dict) else {}
         self.last_rag_mode = last_rag_mode
+        self.optional_last_turn_by_node = dict(optional_last_turn_by_node) if isinstance(optional_last_turn_by_node, dict) else {}
+        self.optional_last_any_turn = optional_last_any_turn
+        self.optional_global_blocked_until = optional_global_blocked_until
 
 class Session:
     def __init__(self, session_id):

@@ -8,7 +8,7 @@ const props = defineProps({
 const emit = defineEmits(['activeNodeChange'])
 
 const messages     = ref([])
-const sessionState = ref({ active_node_id: null, active_flow_id: 'main', open_topics: [], history: [], last_retrieved_chunks: [], bridge_turns: 0, seen_chunk_counts: {}, last_rag_mode: null })
+const sessionState = ref({ active_node_id: null, active_flow_id: 'main', open_topics: [], history: [], last_retrieved_chunks: [], bridge_turns: 0, seen_chunk_counts: {}, last_rag_mode: null, optional_last_turn_by_node: {}, optional_last_any_turn: null, optional_global_blocked_until: null })
 
 watch(
   () => sessionState.value.active_node_id,
@@ -99,6 +99,9 @@ async function send() {
           bridge_turns: sessionState.value.bridge_turns || 0,
           seen_chunk_counts: sessionState.value.seen_chunk_counts || {},
           last_rag_mode: sessionState.value.last_rag_mode || null,
+          optional_last_turn_by_node: sessionState.value.optional_last_turn_by_node || {},
+          optional_last_any_turn: sessionState.value.optional_last_any_turn ?? null,
+          optional_global_blocked_until: sessionState.value.optional_global_blocked_until ?? null,
         },
         user_input: text,
       }),
@@ -127,6 +130,7 @@ async function send() {
         user_payload: data.user_payload || '',
         bridge_turns: data.bridge_turns ?? 0,
         bridge_redirected: data.bridge_redirected ?? false,
+        optional_prompt: data.optional_prompt || null,
       }
 
       const warningMessages = (data.warnings || []).map(w => ({
@@ -154,6 +158,9 @@ async function send() {
         bridge_turns: data.bridge_turns ?? data.debug?.bridge_turns ?? 0,
         seen_chunk_counts: data.seen_chunk_counts || data.debug?.seen_chunk_counts || sessionState.value.seen_chunk_counts || {},
         last_rag_mode: data.last_rag_mode ?? data.debug?.last_rag_mode ?? null,
+        optional_last_turn_by_node: data.optional_last_turn_by_node || sessionState.value.optional_last_turn_by_node || {},
+        optional_last_any_turn: data.optional_last_any_turn ?? sessionState.value.optional_last_any_turn ?? null,
+        optional_global_blocked_until: data.optional_global_blocked_until ?? sessionState.value.optional_global_blocked_until ?? null,
       }
     }
   } catch (e) {
@@ -166,7 +173,7 @@ async function send() {
 
 function resetChat() {
   messages.value = []
-  sessionState.value = { active_node_id: null, active_flow_id: 'main', open_topics: [], history: [], last_retrieved_chunks: [], bridge_turns: 0, seen_chunk_counts: {}, last_rag_mode: null }
+  sessionState.value = { active_node_id: null, active_flow_id: 'main', open_topics: [], history: [], last_retrieved_chunks: [], bridge_turns: 0, seen_chunk_counts: {}, last_rag_mode: null, optional_last_turn_by_node: {}, optional_last_any_turn: null, optional_global_blocked_until: null }
   expandedIndex.value = null
 }
 
@@ -264,6 +271,12 @@ defineExpose({ resetChat })
           <div v-if="msg.debug.bridge_turns || msg.debug.bridge_redirected" class="debug-row">
             <span class="debug-key">Bridge:</span>
             <span class="debug-val">{{ msg.debug.bridge_redirected ? 'Redirected' : `Turn ${msg.debug.bridge_turns}` }}</span>
+          </div>
+          <div v-if="msg.debug.optional_prompt && msg.debug.optional_prompt.configured_text" class="debug-row debug-row-wrap">
+            <span class="debug-key">Optional Prompt:</span>
+            <span class="debug-val">
+              {{ msg.debug.optional_prompt.shown ? `Shown (${msg.debug.optional_prompt.reason})` : `Hidden (${msg.debug.optional_prompt.reason})` }}
+            </span>
           </div>
           <div v-if="msg.debug.rag_filters && Object.keys(msg.debug.rag_filters).length" class="debug-row debug-row-wrap">
             <span class="debug-key">Metadata Filter:</span>

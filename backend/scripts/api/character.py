@@ -321,6 +321,9 @@ async def test_draft(payload: dict):
     bridge_turns = int(session_state.get("bridge_turns", 0) or 0)
     seen_chunk_counts = session_state.get("seen_chunk_counts", {}) or {}
     last_rag_mode = session_state.get("last_rag_mode")
+    optional_last_turn_by_node = session_state.get("optional_last_turn_by_node", {}) or {}
+    optional_last_any_turn = session_state.get("optional_last_any_turn")
+    optional_global_blocked_until = session_state.get("optional_global_blocked_until")
 
     try:
         from scripts.core.session_manager import ChatSession
@@ -333,7 +336,10 @@ async def test_draft(payload: dict):
             last_retrieved_chunks=session_state.get("last_retrieved_chunks", []) or [],
             bridge_turns=bridge_turns,
             seen_chunk_counts=seen_chunk_counts,
-            last_rag_mode=last_rag_mode
+            last_rag_mode=last_rag_mode,
+            optional_last_turn_by_node=optional_last_turn_by_node,
+            optional_last_any_turn=optional_last_any_turn,
+            optional_global_blocked_until=optional_global_blocked_until
         )
         pipeline_result = run_dialogue_pipeline(
             user_input=user_input,
@@ -384,7 +390,8 @@ async def test_draft(payload: dict):
             "bridge_turns": pipeline_result.get("bridge_turns", 0),
             "bridge_redirected": pipeline_result.get("bridge_redirected", False),
             "seen_chunk_counts": pipeline_result.get("seen_chunk_counts", {}),
-            "last_rag_mode": pipeline_result.get("last_rag_mode")
+            "last_rag_mode": pipeline_result.get("last_rag_mode"),
+            "optional_prompt": pipeline_result.get("optional_prompt")
         }
 
         return {
@@ -403,6 +410,10 @@ async def test_draft(payload: dict):
             "bridge_redirected": pipeline_result.get("bridge_redirected", False),
             "seen_chunk_counts": pipeline_result.get("seen_chunk_counts", {}),
             "last_rag_mode": pipeline_result.get("last_rag_mode"),
+            "optional_last_turn_by_node": pipeline_result.get("optional_last_turn_by_node", {}),
+            "optional_last_any_turn": pipeline_result.get("optional_last_any_turn"),
+            "optional_global_blocked_until": pipeline_result.get("optional_global_blocked_until"),
+            "optional_prompt": pipeline_result.get("optional_prompt"),
             "warnings": pipeline_result.get("rag_errors", []),
             "debug": debug_payload
         }

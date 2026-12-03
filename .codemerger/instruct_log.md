@@ -424,3 +424,11 @@ I still notice a small problem but not sure how to fix that. when instruc to mak
 
 ---
 
+## [2026-12-03 20:02:53] • Instruct Input
+
+I want to make an update to the basic and advances node. the option to fetch new rag info should be also be in de basic prompt.
+
+I want to add and extra field with optional prompt. that have different modes to trigger. the options are always, random chance (set percentage), cooldown (set amount of turns. The cooldown can we set to local of global. If set on global the optional node will not trigger on any node untill it is done.
+
+---
+

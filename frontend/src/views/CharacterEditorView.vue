@@ -155,6 +155,17 @@ async function loadCharacter() {
               redirect_target: normalizedNode.redirect_target || '',
             }
           }
+          if (normalizedNode?.node_class === 'prompt' && (normalizedNode.type === 'basic' || normalizedNode.type === 'advanced')) {
+            return {
+              ...normalizedNode,
+              ext_info: normalizedNode.ext_info || 'disabled',
+              optional_prompt: normalizedNode.optional_prompt || '',
+              optional_prompt_mode: normalizedNode.optional_prompt_mode || 'always',
+              optional_prompt_chance: normalizedNode.optional_prompt_chance ?? 30,
+              optional_prompt_cooldown: normalizedNode.optional_prompt_cooldown ?? 2,
+              optional_prompt_cooldown_scope: normalizedNode.optional_prompt_cooldown_scope || 'local',
+            }
+          }
           return normalizedNode
         }),
       }
@@ -216,8 +227,8 @@ function onNodeSelected(id) {
 const FLOW_TYPES = new Set(['start-node', 'end-node', 'loop-node', 'cycle-node', 'bridge-node'])
 
 const NODE_DEFAULTS = {
-  'basic':               { node_class: 'prompt', displayName: 'New node', goal: '', tone: '', need_answer: false, next: [] },
-  'advanced':            { node_class: 'prompt', displayName: 'New node', goal: '', tone: '', example: '', follow_up: '', ext_info: 'disabled', need_answer: false, next: [] },
+  'basic':               { node_class: 'prompt', displayName: 'New node', goal: '', tone: '', ext_info: 'disabled', optional_prompt: '', optional_prompt_mode: 'always', optional_prompt_chance: 30, optional_prompt_cooldown: 2, optional_prompt_cooldown_scope: 'local', need_answer: false, next: [] },
+  'advanced':            { node_class: 'prompt', displayName: 'New node', goal: '', tone: '', example: '', follow_up: '', ext_info: 'disabled', optional_prompt: '', optional_prompt_mode: 'always', optional_prompt_chance: 30, optional_prompt_cooldown: 2, optional_prompt_cooldown_scope: 'local', need_answer: false, next: [] },
   'deflect':             { node_class: 'prompt', displayName: 'Deflect',  goal: '', tone: '', example: '', next: [] },
   'silence':             { node_class: 'prompt', displayName: 'Silence',  goal: '', tone: '', example: '', next: [] },
   'start-node':          { node_class: 'flow',   displayName: 'Start',   next: [] },
@@ -764,11 +775,12 @@ document.addEventListener("keydown", function (e) {
                 <textarea v-model="selectedNode.example" rows="2" />
               </div>
 
-              <template v-if="selectedNode.type === 'advanced'">
-                <div class="field">
-                  <label>Follow up</label>
-                  <input v-model="selectedNode.follow_up" type="text" />
-                </div>
+              <div v-if="selectedNode.type === 'advanced'" class="field">
+                <label>Follow up</label>
+                <input v-model="selectedNode.follow_up" type="text" />
+              </div>
+
+              <template v-if="selectedNode.type === 'basic' || selectedNode.type === 'advanced'">
                 <div class="field">
                   <label>Information retrieval</label>
                   <select v-model="selectedNode.ext_info">
@@ -785,6 +797,45 @@ document.addEventListener("keydown", function (e) {
                   title="Node RAG metadata filter (optional)"
                   hint="Overrides or extends the active flow's metadata filter for this node."
                 />
+
+                <div class="optional-prompt-section">
+                  <div class="field">
+                    <label>Optional prompt</label>
+                    <textarea
+                      v-model="selectedNode.optional_prompt"
+                      rows="3"
+                      placeholder="Extra instruction shown only when triggered..."
+                    />
+                  </div>
+                  <div class="field">
+                    <label>Trigger mode</label>
+                    <select v-model="selectedNode.optional_prompt_mode">
+                      <option value="always">Always</option>
+                      <option value="chance">Random chance (%)</option>
+                      <option value="cooldown">Cooldown (turns)</option>
+                    </select>
+                  </div>
+                  <div v-if="selectedNode.optional_prompt_mode === 'chance'" class="field">
+                    <label>Trigger chance (%)</label>
+                    <input type="number" min="0" max="100" v-model.number="selectedNode.optional_prompt_chance" />
+                  </div>
+                  <template v-if="selectedNode.optional_prompt_mode === 'cooldown'">
+                    <div class="field">
+                      <label>Cooldown (turns)</label>
+                      <input type="number" min="1" v-model.number="selectedNode.optional_prompt_cooldown" />
+                    </div>
+                    <div class="field">
+                      <label>Cooldown scope</label>
+                      <select v-model="selectedNode.optional_prompt_cooldown_scope">
+                        <option value="local">Local (this node only)</option>
+                        <option value="global">Global (all nodes)</option>
+                      </select>
+                    </div>
+                    <p v-if="selectedNode.optional_prompt_cooldown_scope === 'global'" class="field-hint">
+                      Global cooldown prevents optional prompts on any node from triggering until the cooldown finishes.
+                    </p>
+                  </template>
+                </div>
               </template>
             </template>
 
@@ -1144,6 +1195,12 @@ document.addEventListener("keydown", function (e) {
 .node-title-edit-btn:hover {
   background: var(--primary-light);
   color: var(--primary-dark);
+}
+
+.optional-prompt-section {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
 }
 
 .branching-section {

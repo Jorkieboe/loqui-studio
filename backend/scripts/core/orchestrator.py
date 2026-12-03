@@ -1,3 +1,4 @@
+import random
 from typing import Dict, Any, List, Optional
 from scripts.core.chatsession import traverse_fsm, extract_target, find_node_by_id, _is_flow_node
 from scripts.core.session_manager import ChatSession
@@ -28,7 +29,8 @@ def assemble_system_prompt(
     active_node_config: dict,
     rag_context_text: str = "",
     bridge_directive: str = "",
-    reask_directive: str = ""
+    reask_directive: str = "",
+    active_optional_prompt: str = ""
 ) -> str:
     system_prompt = f"{base_prompt}\n\n"
 
@@ -67,6 +69,8 @@ def assemble_system_prompt(
             system_prompt += f"- Style Example: \"{example}\"\n"
         if follow_up:
             system_prompt += f"- Next follow up point to check: {follow_up}\n"
+        if active_optional_prompt:
+            system_prompt += f"- Optional instruction: {active_optional_prompt}\n"
         system_prompt += "\n"
 
     if bridge_directive:
@@ -161,6 +165,100 @@ def _resolve_reactive_flow_node(
         history=history,
         transition_info=transition_info,
     )
+
+def _evaluate_node_optional_prompt(
+    active_node_config: Optional[dict],
+    history: List[Dict[str, str]],
+    session_instance: Any,
+) -> Dict[str, Any]:
+    if not isinstance(active_node_config, dict):
+        return {"text": "", "shown": False, "mode": None, "scope": None, "reason": "no_active_node"}
+
+    optional_text = (active_node_config.get("optional_prompt") or "").strip()
+    mode = (active_node_config.get("optional_prompt_mode") or "always").strip().lower()
+    if mode not in ("always", "chance", "cooldown"):
+        mode = "always"
+    scope = (active_node_config.get("optional_prompt_cooldown_scope") or "local").strip().lower()
+    if scope not in ("local", "global"):
+        scope = "local"
+
+    info: Dict[str, Any] = {
+        "text": "",
+        "configured_text": optional_text,
+        "shown": False,
+        "mode": mode,
+        "scope": scope if mode == "cooldown" else None,
+        "reason": "empty",
+    }
+
+    if not optional_text:
+        return info
+
+    node_id = active_node_config.get("id") or ""
+    assistant_turn_count = sum(
+        1 for role, text in iter_history_turns(history or [])
+        if role in ("assistant", "character") and str(text).strip()
+    )
+    current_turn = assistant_turn_count + 1
+
+    global_blocked_until = getattr(session_instance, "optional_global_blocked_until", None)
+    if global_blocked_until is not None and current_turn <= int(global_blocked_until):
+        info["reason"] = f"global_cooldown ({current_turn}/{global_blocked_until})"
+        return info
+
+    triggered = False
+    cooldown = 0
+
+    if mode == "always":
+        triggered = True
+        info["reason"] = "always"
+    elif mode == "chance":
+        try:
+            chance_pct = float(active_node_config.get("optional_prompt_chance", 30))
+        except (TypeError, ValueError):
+            chance_pct = 30.0
+        chance_pct = max(0.0, min(100.0, chance_pct))
+        roll = random.random() * 100.0
+        triggered = roll < chance_pct
+        info["reason"] = f"chance_{'hit' if triggered else 'miss'} ({chance_pct:.0f}%)"
+    elif mode == "cooldown":
+        try:
+            cooldown = int(active_node_config.get("optional_prompt_cooldown", 2))
+        except (TypeError, ValueError):
+            cooldown = 2
+        cooldown = max(0, cooldown)
+
+        if scope == "global":
+            last_any = getattr(session_instance, "optional_last_any_turn", None)
+            if last_any is not None and (current_turn - int(last_any)) <= cooldown:
+                info["reason"] = f"global_cooldown ({current_turn - int(last_any)}/{cooldown})"
+                return info
+            triggered = True
+            info["reason"] = f"global_cooldown_ready ({cooldown})"
+        else:
+            last_by_node = getattr(session_instance, "optional_last_turn_by_node", None)
+            if not isinstance(last_by_node, dict):
+                last_by_node = {}
+                session_instance.optional_last_turn_by_node = last_by_node
+            last_local = last_by_node.get(node_id)
+            if last_local is not None and (current_turn - int(last_local)) <= cooldown:
+                info["reason"] = f"local_cooldown ({current_turn - int(last_local)}/{cooldown})"
+                return info
+            triggered = True
+            info["reason"] = f"local_cooldown_ready ({cooldown})"
+
+    if triggered:
+        if not isinstance(getattr(session_instance, "optional_last_turn_by_node", None), dict):
+            session_instance.optional_last_turn_by_node = {}
+        if node_id:
+            session_instance.optional_last_turn_by_node[node_id] = current_turn
+        session_instance.optional_last_any_turn = current_turn
+        if mode == "cooldown" and scope == "global" and cooldown > 0:
+            session_instance.optional_global_blocked_until = current_turn + cooldown
+        info["text"] = optional_text
+        info["shown"] = True
+
+    return info
 
 def _configure_bridge_entry(
     bridge_node: dict,
@@ -428,8 +526,38 @@ def run_dialogue_pipeline(
         matched_node = find_node_by_id(reactive_nodes, intent)
         if matched_node and matched_node.get("mode") == "standalone":
             active_node_config = matched_node
-            next_node_id = active_node_id
-            possible_next_nodes = []
+            if was_on_bridge:
+                previous_flow = session_instance.active_flow_id
+                session_instance.bridge_turns = 0
+                session_instance.active_flow_id = "main"
+                bridge_redirected = True
+                start_node = next(
+                    (n for n in var_prompt if n.get("type") == "start-node" or n.get("id") == "start"),
+                    None
+                )
+                if start_node:
+                    next_node_id = start_node.get("id")
+                    start_trans = start_node.get("next", [])
+                    possible_next_nodes = [
+                        extract_target(t) for t in start_trans if extract_target(t)
+                    ] if isinstance(start_trans, list) else []
+                else:
+                    first_main = next(
+                        (n for n in var_prompt if n.get("node_class") == "prompt" and n.get("type") != "bridge-node"),
+                        None
+                    )
+                    next_node_id = first_main.get("id") if first_main else "start"
+                    main_trans = first_main.get("next", []) if first_main else []
+                    possible_next_nodes = [
+                        extract_target(t) for t in main_trans if extract_target(t)
+                    ] if isinstance(main_trans, list) else []
+                PipelineLogger.flow(
+                    f"Standalone node '{intent}' triggered on bridge '{active_node_id}'; "
+                    f"stopping flow '{previous_flow}' -> 'main' (next_node='{next_node_id}')"
+                )
+            else:
+                next_node_id = active_node_id
+                possible_next_nodes = []
         elif matched_node:
             shelved_idx = next(
                 (i for i, t in enumerate(session_instance.open_topics) if t.get("flow_id") == intent),
@@ -637,6 +765,19 @@ def run_dialogue_pipeline(
         metadata_categories = extract_metadata_categories(retrieved_chunks)
         PipelineLogger.rag(f"Metadata categories: {metadata_categories}")
 
+    optional_prompt_info = _evaluate_node_optional_prompt(
+        active_node_config=active_node_config,
+        history=history,
+        session_instance=session_instance,
+    )
+    if optional_prompt_info["configured_text"]:
+        state_label = "SHOWN" if optional_prompt_info["shown"] else "HIDDEN"
+        PipelineLogger.flow(
+            f"Optional prompt on '{executed_node_id}' {state_label} "
+            f"(mode={optional_prompt_info['mode']}, scope={optional_prompt_info['scope']}, "
+            f"reason={optional_prompt_info['reason']})"
+        )
+
     system_prompt = assemble_system_prompt(
         base_prompt=base_prompt,
         dos=dos,
@@ -644,7 +785,8 @@ def run_dialogue_pipeline(
         context=context,
         active_node_config=active_node_config,
         bridge_directive=bridge_directive,
-        reask_directive=reask_directive
+        reask_directive=reask_directive,
+        active_optional_prompt=optional_prompt_info["text"]
     )
 
     PipelineLogger.llm_status(system_prompt)
@@ -725,5 +867,9 @@ def run_dialogue_pipeline(
         "bridge_redirected": bridge_redirected,
         "did_not_answer": bool(transition_info.get("did_not_answer", False)),
         "seen_chunk_counts": getattr(session_instance, "seen_chunk_counts", {}),
-        "last_rag_mode": getattr(session_instance, "last_rag_mode", None)
+        "last_rag_mode": getattr(session_instance, "last_rag_mode", None),
+        "optional_last_turn_by_node": getattr(session_instance, "optional_last_turn_by_node", {}),
+        "optional_last_any_turn": getattr(session_instance, "optional_last_any_turn", None),
+        "optional_global_blocked_until": getattr(session_instance, "optional_global_blocked_until", None),
+        "optional_prompt": optional_prompt_info
     }

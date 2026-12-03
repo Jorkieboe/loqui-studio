@@ -10,6 +10,9 @@ class SessionState(BaseModel):
     bridge_turns: int = 0
     seen_chunk_counts: Dict[str, int] = Field(default_factory=dict)
     last_rag_mode: Optional[str] = None
+    optional_last_turn_by_node: Dict[str, int] = Field(default_factory=dict)
+    optional_last_any_turn: Optional[int] = None
+    optional_global_blocked_until: Optional[int] = None
 
 class DraftConfig(BaseModel):
     info: Dict[str, Any] = Field(default_factory=dict)
