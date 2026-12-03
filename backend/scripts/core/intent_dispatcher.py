@@ -37,6 +37,11 @@ def build_intent_tools(
                 f"{trigger_intent}. "
                 f"Also select this if the user wants to resume or return to the previously discussed topic '{shelved_label}'."
             )
+        elif node.get("mode") == "standalone":
+            description = (
+                f"{trigger_intent}. "
+                "Standalone per-turn trigger: select this every time the latest user message matches this intent, even on consecutive turns."
+            )
         else:
             description = trigger_intent
 
@@ -53,10 +58,10 @@ def build_intent_tools(
         })
 
     resume_desc = (
-        f"Select this to continue the current conversation (currently in flow '{active_flow}'). "
+        f"Select this to continue the current conversation (currently in flow '{active_flow}') ONLY if the latest user message does not match any reactive or standalone node. "
         "Do NOT select this if the user is agreeing to return to or asking about a previously shelved open topic."
         if active_flow and active_flow != "main"
-        else "Select this if the user is continuing the current conversation or answering the assistant's previous question."
+        else "Select this if the user is continuing the current conversation or answering the assistant's flow question without matching any reactive or standalone node."
     )
 
     tools.append({
@@ -104,6 +109,11 @@ def build_jev_choice_schema(
                 f"{trigger_intent} "
                 f"(Also select this if the user wants to resume or accepts returning to the previously discussed topic '{shelved_label}'.)"
             )
+        elif node.get("mode") == "standalone":
+            description = (
+                f"{trigger_intent} "
+                "(Standalone per-turn trigger: select this every time the latest user message matches this intent, even if it already triggered on the previous turn.)"
+            )
         else:
             description = trigger_intent
 
@@ -111,9 +121,9 @@ def build_jev_choice_schema(
         option_to_node_id[option_name] = node_id
 
     resume_desc = (
-        f"Continue the current conversation flow ('{active_flow}') if the user is not switching to another node or returning to a shelved topic."
+        f"Continue the current conversation flow ('{active_flow}') ONLY if the latest user message does NOT match any reactive or standalone node above and is not returning to a shelved topic."
         if active_flow and active_flow != "main"
-        else "Continue the current conversation flow or answer the assistant's previous question without switching to a reactive node."
+        else "Continue the current conversation flow or answer the assistant's flow question ONLY if the latest user message does NOT match any reactive or standalone node above."
     )
     resume_key = "resume_current_flow" if "resume_current_flow" not in criteria else "resume_current_flow (default)"
     criteria[resume_key] = resume_desc
@@ -122,7 +132,11 @@ def build_jev_choice_schema(
     schema = {
         "new_choice_1": {
             "type": "choice",
-            "instructions": "Which option best fits the state?",
+            "instructions": (
+                "Classify the latest user message. Always select a matching reactive or standalone node if the latest user message triggers its condition, "
+                "even if that same standalone node already triggered on the previous turn. Only select 'resume_current_flow' when the latest user message "
+                "continues the underlying flow without matching any reactive or standalone node."
+            ),
             "criteria": criteria
         }
     }

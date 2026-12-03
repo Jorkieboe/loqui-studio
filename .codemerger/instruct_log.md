@@ -390,3 +390,9 @@ i think it is a good idea. we use a dropdown to select where to go after a bridg
 
 ---
 
+## [2026-12-01 12:53:04] • Instruct Input
+
+I noticed that a standalone node cannot trigger twice. for instance i use a flow standalone node as a deflect node. But is it activate i cannot be activated again. before doing something else in between. The idea of the standalone node is that it is in between node without changing any flows. it will return where i came from but that does not mean if it deflect but the user tries it again
+
+---
+
