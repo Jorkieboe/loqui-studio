@@ -81,6 +81,19 @@ const isReactiveNode      = computed(() => selectedNode.value?.node_class === 'r
 const isBridgeNode        = computed(() => selectedNode.value?.type === 'bridge-node')
 const canRenameSelectedNode = computed(() => isBridgeNode.value || isReactiveNode.value || isPromptNode.value)
 
+const selectedNodeConnections = computed(() => {
+  if (!selectedNode.value || selectedNode.value.type === 'loop-node') return []
+  return (selectedNode.value.next || []).filter(c => getConnTarget(c))
+})
+
+const hasMultipleConnections = computed(() => selectedNodeConnections.value.length > 1)
+
+function getNodeDisplayName(nodeId) {
+  if (!nodeId) return ''
+  const target = prompts.value.var_prompt?.find(n => n.id === nodeId)
+  return target?.displayName || target?.label || nodeId
+}
+
 const bridgeTargetOptions = computed(() => {
   const currentId = selectedNode.value?.id
   const list = (prompts.value.var_prompt || []).filter(n => n.id && n.id !== currentId)
@@ -120,15 +133,29 @@ async function loadCharacter() {
         "don't": data.prompts["don't"]?.length ? data.prompts["don't"] : [''],
         context: { setting: '', personality: '', background: '', role: '', ...data.prompts.context },
         var_prompt: (data.prompts.var_prompt || []).map(n => {
-          if (n?.type === 'bridge-node') {
+          let normalizedNode = n
+          if (n && n.type !== 'loop-node' && Array.isArray(n.next)) {
+            const hasMultiple = n.next.filter(c => getConnTarget(c)).length > 1
+            const normalizedNext = n.next.map(c => {
+              if (typeof c === 'string') {
+                return hasMultiple ? { target: c, reason: '' } : { target: c }
+              }
+              if (c && typeof c === 'object') {
+                return hasMultiple ? { ...c, reason: c.reason ?? '' } : { ...c }
+              }
+              return c
+            })
+            normalizedNode = { ...n, next: normalizedNext }
+          }
+          if (normalizedNode?.type === 'bridge-node') {
             return {
-              ...n,
-              ext_info: n.ext_info || 'auto',
-              max_turns: n.max_turns ?? 2,
-              redirect_target: n.redirect_target || '',
+              ...normalizedNode,
+              ext_info: normalizedNode.ext_info || 'auto',
+              max_turns: normalizedNode.max_turns ?? 2,
+              redirect_target: normalizedNode.redirect_target || '',
             }
           }
-          return n
+          return normalizedNode
         }),
       }
     }
@@ -189,8 +216,8 @@ function onNodeSelected(id) {
 const FLOW_TYPES = new Set(['start-node', 'end-node', 'loop-node', 'cycle-node', 'bridge-node'])
 
 const NODE_DEFAULTS = {
-  'basic':               { node_class: 'prompt', displayName: 'New node', goal: '', tone: '', next: [] },
-  'advanced':            { node_class: 'prompt', displayName: 'New node', goal: '', tone: '', example: '', follow_up: '', ext_info: 'disabled', next: [] },
+  'basic':               { node_class: 'prompt', displayName: 'New node', goal: '', tone: '', need_answer: false, next: [] },
+  'advanced':            { node_class: 'prompt', displayName: 'New node', goal: '', tone: '', example: '', follow_up: '', ext_info: 'disabled', need_answer: false, next: [] },
   'deflect':             { node_class: 'prompt', displayName: 'Deflect',  goal: '', tone: '', example: '', next: [] },
   'silence':             { node_class: 'prompt', displayName: 'Silence',  goal: '', tone: '', example: '', next: [] },
   'start-node':          { node_class: 'flow',   displayName: 'Start',   next: [] },
@@ -228,6 +255,14 @@ function onConnectEdge({ source, target, sourceHandle }) {
   } else {
     if (!node.next.find(c => getConnTarget(c) === target))
       node.next.push({ target })
+    const validCount = node.next.filter(c => getConnTarget(c)).length
+    if (validCount > 1) {
+      node.next = node.next.map(c => {
+        if (typeof c === 'string') return { target: c, reason: '' }
+        if (c && typeof c === 'object') return { ...c, reason: c.reason ?? '' }
+        return c
+      })
+    }
   }
   layout.value.connections = [
     ...(layout.value.connections || []).filter(
@@ -752,6 +787,31 @@ document.addEventListener("keydown", function (e) {
                 />
               </template>
             </template>
+
+            <div v-if="(!isFlowNode || selectedNode.type === 'start-node') && hasMultipleConnections" class="branching-section">
+              <div class="branching-title">Branching transitions</div>
+              <template v-if="isPromptNode">
+                <label class="checkbox-field">
+                  <input type="checkbox" v-model="selectedNode.need_answer" />
+                  <span>Answer needed to continue</span>
+                </label>
+                <p class="field-hint">
+                  When enabled, if the user does not answer, the character stays on this node and re-asks.
+                </p>
+              </template>
+              <div
+                v-for="(conn, idx) in selectedNodeConnections"
+                :key="`${getConnTarget(conn)}_${idx}`"
+                class="field"
+              >
+                <label>When to choose "{{ getNodeDisplayName(getConnTarget(conn)) }}"</label>
+                <textarea
+                  v-model="conn.reason"
+                  rows="2"
+                  placeholder="Explain when this option should be chosen..."
+                />
+              </div>
+            </div>
           </template>
         </div>
 
@@ -1084,5 +1144,35 @@ document.addEventListener("keydown", function (e) {
 .node-title-edit-btn:hover {
   background: var(--primary-light);
   color: var(--primary-dark);
+}
+
+.branching-section {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+.branching-title {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 0.5rem;
+}
+
+.checkbox-field {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--text);
+  margin-bottom: 0.5rem;
+  cursor: pointer;
+}
+
+.checkbox-field input[type="checkbox"] {
+  width: auto;
+  margin: 0;
+  cursor: pointer;
 }
 </style>

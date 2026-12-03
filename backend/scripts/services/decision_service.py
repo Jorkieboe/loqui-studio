@@ -79,9 +79,14 @@ def call_jev(
     }
     req = urllib.request.Request(api_url, data=data, headers=headers, method="POST")
 
+    PipelineLogger.llm_status(
+        f"Jev API request -> url={api_url}, model={model}, questions={list(questions.keys())}"
+    )
+
     try:
         with urllib.request.urlopen(req, timeout=timeout) as response:
             raw_body = response.read().decode("utf-8")
+            PipelineLogger.llm_status(f"Jev API raw response <- {raw_body}")
             return json.loads(raw_body)
     except urllib.error.HTTPError as e:
         err_body = ""
@@ -130,12 +135,19 @@ def _extract_question_answer(response_data: Any, question_key: str) -> Any:
 def parse_jev_evaluations(response_data: Any, question_key: str) -> List[Dict[str, Any]]:
     answer = _extract_question_answer(response_data, question_key)
     if answer is None:
+        raw_keys = list(response_data.keys()) if isinstance(response_data, dict) else type(response_data).__name__
+        PipelineLogger.error(
+            f"Jev response missing question key '{question_key}'. Available keys/type: {raw_keys}"
+        )
         return []
     if isinstance(answer, list):
-        return [_normalize_evaluation_item(item) for item in answer]
-    if isinstance(answer, dict) and isinstance(answer.get("choices"), list):
-        return [_normalize_evaluation_item(item) for item in answer["choices"]]
-    return [_normalize_evaluation_item(answer)]
+        parsed = [_normalize_evaluation_item(item) for item in answer]
+    elif isinstance(answer, dict) and isinstance(answer.get("choices"), list):
+        parsed = [_normalize_evaluation_item(item) for item in answer["choices"]]
+    else:
+        parsed = [_normalize_evaluation_item(answer)]
+    PipelineLogger.llm_status(f"Jev parsed evaluations for '{question_key}': {parsed}")
+    return parsed
 
 def _normalize_choices(choices: Union[Dict[str, str], List[str]]) -> Dict[str, str]:
     if isinstance(choices, dict):

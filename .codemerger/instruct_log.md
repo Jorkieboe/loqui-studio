@@ -396,3 +396,31 @@ I noticed that a standalone node cannot trigger twice. for instance i use a flow
 
 ---
 
+## [2026-12-03 13:29:17] • Instruct Input
+
+Maybe it is somewhere in the code from the old project this is based on. But in the past project a node could split in two and then have an options to go one or the another way. That should also be done with a jev call. with all the option. we also need to add an option to it that answer is needed to go further. if that is turned on to the jev statement is also a third option did not answer. And then i gonna reask. 
+
+For now add to the parameters of a node an extra field that is visible when multiple nodes are connected.
+
+In the yaml we have a next field. current in the yaml we see next:
+      - target: Storytelling
+      - target: Bye
+
+That need to change to an object with the target as it be and then reason where the  we can explain when this option to need to be chosen.
+
+Do you have enough info to code this.
+
+---
+
+## [2026-12-03 16:22:00] • Instruct Input
+
+Does the flow node support multiple branches? i try to do that but it does not seem to work
+
+---
+
+## [2026-12-03 19:25:03] • Instruct Input
+
+I still notice a small problem but not sure how to fix that. when instruc to make jokes it always does. Then it looks like a trick instead of special characters. The whole project works around context management. So somehow we need to fix it there
+
+---
+

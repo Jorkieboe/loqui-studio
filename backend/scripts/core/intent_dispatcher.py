@@ -270,6 +270,9 @@ def evaluate_intent(
         )
         question_cfg = jev_schema["new_choice_1"]
 
+        PipelineLogger.llm_status(
+            f"Jev Intent Dispatcher invoking Jev | active_flow='{active_flow}' | options={available_options}"
+        )
         try:
             evaluations = evaluate_decision(
                 instruction=question_cfg["instructions"],
@@ -279,6 +282,9 @@ def evaluate_intent(
             )
             selected_option = evaluations[0]["choice"] if evaluations else None
             resolved_node = resolve_jev_choice(selected_option, option_to_node_id)
+            PipelineLogger.llm_status(
+                f"Jev Intent raw evaluations: {evaluations} | selected_option='{selected_option}' -> '{resolved_node}'"
+            )
 
             if resolved_node:
                 PipelineLogger.llm_status(
@@ -373,6 +379,9 @@ def evaluate_bridge_turn(
             },
         }
 
+    PipelineLogger.llm_status(
+        f"Jev Bridge Evaluator invoking Jev | questions={list(questions.keys())} | bridge_turns={bridge_turns}/{max_turns}"
+    )
     evaluations = evaluate_decisions(questions=questions, message=state)
     if need_action_decision:
         action_eval = evaluations.get("bridge_action") or []
