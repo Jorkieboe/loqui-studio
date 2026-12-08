@@ -4,6 +4,7 @@ import urllib.request
 from typing import Dict, Any, List
 from dotenv import load_dotenv
 import tiktoken
+import httpx
 from openai import OpenAI
 from scripts.utils.config import CONFIG_PATH, load_config
 from scripts.utils.logger import PipelineLogger
@@ -12,6 +13,16 @@ load_dotenv()
 
 class LLMServiceError(RuntimeError):
     pass
+
+_openai_client: OpenAI = None
+
+def _get_openai_client(api_key: str) -> OpenAI:
+    global _openai_client
+    if _openai_client is None:
+        # trust_env=False skips httpx's system proxy auto-detection, which on this
+        # machine adds ~12-40s per request even though no proxy is configured.
+        _openai_client = OpenAI(api_key=api_key, base_url=None, http_client=httpx.Client(trust_env=False))
+    return _openai_client
 
 def _is_preset_value_set(value: Any) -> bool:
     if value is None or value == "" or (isinstance(value, (list, dict)) and len(value) == 0):
@@ -34,14 +45,23 @@ def load_preset_config(preset_name: str = "default") -> Dict[str, Any]:
         "stop": None,
     }
 
-def count_tokens(text: str, model: str = "gpt-4o-mini") -> int:
-    try:
-        encoding = tiktoken.encoding_for_model(model)
-    except Exception:
+_tiktoken_encoders: Dict[str, Any] = {}
+
+def _get_encoder(model: str):
+    if model not in _tiktoken_encoders:
         try:
-            encoding = tiktoken.get_encoding("cl100k_base")
+            _tiktoken_encoders[model] = tiktoken.encoding_for_model(model)
         except Exception:
-            return len(text) // 4
+            try:
+                _tiktoken_encoders[model] = tiktoken.get_encoding("cl100k_base")
+            except Exception:
+                _tiktoken_encoders[model] = None
+    return _tiktoken_encoders[model]
+
+def count_tokens(text: str, model: str = "gpt-4o-mini") -> int:
+    encoding = _get_encoder(model)
+    if encoding is None:
+        return len(text) // 4
     return len(encoding.encode(text))
 
 def api_request(
@@ -58,7 +78,6 @@ def api_request(
     from scripts.services.ollama_service import is_ollama_available, load_ollama_config
     ollama_cfg = load_ollama_config()
     ollama_active = ollama_cfg.get("llm_enabled", True) and is_ollama_available()
-    base_url = None
     if ollama_active:
         host = ollama_cfg.get("host", "http://127.0.0.1:11434").rstrip("/")
         model_name = ollama_cfg.get("llm_model", "llama3")
@@ -137,7 +156,7 @@ def api_request(
         PipelineLogger.error(msg)
         raise LLMServiceError(msg)
     PipelineLogger.llm_status(f"Routing request to OpenAI/Cloud model: {model_name}")
-    client = OpenAI(api_key=api_key, base_url=base_url)
+    client = _get_openai_client(api_key)
     kwargs = {
         "model": model_name,
         "messages": messages,

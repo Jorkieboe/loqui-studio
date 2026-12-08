@@ -1,4 +1,5 @@
 import random
+import time
 from typing import Dict, Any, List, Optional
 from scripts.core.chatsession import traverse_fsm, extract_target, find_node_by_id, _is_flow_node
 from scripts.core.session_manager import ChatSession
@@ -413,6 +414,7 @@ def run_dialogue_pipeline(
     dynamic_tools = build_intent_tools(reactive_nodes, active_flow=session_instance.active_flow_id, open_topics=session_instance.open_topics) if reactive_nodes else []
 
     if reactive_nodes:
+        _t0 = time.perf_counter()
         intent = evaluate_intent(
             user_input=user_input,
             history=history,
@@ -420,6 +422,7 @@ def run_dialogue_pipeline(
             active_flow=session_instance.active_flow_id,
             open_topics=session_instance.open_topics
         )
+        PipelineLogger.timing("intent_evaluation", time.perf_counter() - _t0)
 
     available_tool_names = [t.get("function", {}).get("name") for t in dynamic_tools]
     PipelineLogger.flow(f"Intent resolved: '{intent}' | Available tools: {available_tool_names}")
@@ -436,6 +439,7 @@ def run_dialogue_pipeline(
     cached_chunks = getattr(session_instance, "last_retrieved_chunks", []) or []
     last_rag_mode = getattr(session_instance, "last_rag_mode", None)
 
+    _t_fsm0 = time.perf_counter()
     if intent == "resume_current_flow":
         if was_on_bridge:
             bridge_node = starting_node
@@ -640,6 +644,8 @@ def run_dialogue_pipeline(
                     f"Node '{active_node_id}' stayed on current node (did_not_answer=True); re-asking user."
                 )
 
+    PipelineLogger.timing("fsm_transition_resolution", time.perf_counter() - _t_fsm0)
+
     retrieved_chunks = []
     metadata_categories = {}
     rag_context_text = ""
@@ -715,8 +721,9 @@ def run_dialogue_pipeline(
                 node_goal = active_node_config.get("goal", "") if active_node_config else ""
                 if is_bridge and not node_goal:
                     node_goal = active_node_config.get("displayName", "")
+                _t_rw0 = time.perf_counter()
                 search_query = rewrite_query(user_input, history, current_goal=node_goal)
-                PipelineLogger.rag(f"Combined RAG search query: '{search_query}'")
+                PipelineLogger.timing("rag_query_rewrite", time.perf_counter() - _t_rw0)
 
                 pov = rag_settings.get("pov")
                 if is_empty_pov(pov):
@@ -727,6 +734,7 @@ def run_dialogue_pipeline(
                     seen_chunk_counts = {}
                     session_instance.seen_chunk_counts = seen_chunk_counts
 
+                _t_rag0 = time.perf_counter()
                 retrieved_chunks = retrieve_hybrid(
                     search_query,
                     rag_scheme,
@@ -736,6 +744,7 @@ def run_dialogue_pipeline(
                     seen_chunk_counts=seen_chunk_counts,
                     raw_user_query=user_input,
                 )
+                PipelineLogger.timing("rag_retrieval", time.perf_counter() - _t_rag0)
                 session_instance.last_retrieved_chunks = retrieved_chunks
                 for chunk in retrieved_chunks:
                     cid, _ = extract_chunk_id_and_text(chunk)
@@ -835,7 +844,9 @@ def run_dialogue_pipeline(
 
     api_messages.append({"role": "user", "content": user_payload})
 
+    _t_llm0 = time.perf_counter()
     response_stream = api_request(api_messages, stream=True)
+    PipelineLogger.timing("main_llm_request_setup", time.perf_counter() - _t_llm0)
 
     active_step_id = active_node_config.get("id") if active_node_config else active_node_id
     active_step_name = (active_node_config.get("displayName") or active_node_config.get("label") or active_step_id) if active_node_config else active_step_id

@@ -432,3 +432,121 @@ I want to add and extra field with optional prompt. that have different modes to
 
 ---
 
+## [2026-12-04 08:40:29] • Instruct Input
+
+Does this application support open ai embeddings?
+
+---
+
+## [2026-12-04 10:33:42] • Instruct Input
+
+I have some problem witht that is somewhat slow. we could run the query rewriter and intent dispatcher parrellel. we need both before we can do any rag search, but i think that can cut time
+
+---
+
+## [2026-12-04 20:30:58] • Instruct Input
+
+I notice that the problem is really slow. i already switched to an online embedding model but it is still slow
+
+here logs
+
+[LLM STATUS] Jev Intent Dispatcher invoking Jev | active_flow='main' | options=['Eten', 'Activiteiten', 'Cultuur', 'Deflect', 'Verken', 'Small talk', 'resume_current_flow']
+[LLM STATUS] Jev API request -> url=https://api.typesafe.ai/v1/systemone, model=jev-latest, questions=['new_choice_1']
+[LLM STATUS] Input token count calculated: 157
+[LLM STATUS] Routing request to OpenAI/Cloud model: gpt-6-luna
+[LLM STATUS] Request parameters initialized - {'model': 'gpt-6-luna', 'stream': False, 'temperature': 1, 'frequency_penalty': 0.0}
+[LLM STATUS] Jev API raw response (177ms) <- 
+{"model":"jev-1.14.0","answers":{"new_choice_1":{"type":"choice","choice":"Eten","confidence":0.76,"probabilities":{"Eten":0.79,"Activiteiten":0.03,"Cultuur":0.0,"Deflect":0.0,"Verken":0.0,"Small
+talk":0.17,"resume_current_flow":0.01}}},"usage":{"input_tokens":904,"output_tokens":81}}
+[LLM STATUS] Jev parsed evaluations for 'new_choice_1': [{'choice': 'Eten', 'confidence': 0.76}]
+[LLM STATUS] Jev Intent raw evaluations: [{'choice': 'Eten', 'confidence': 0.76}] | selected_option='Eten' -> 'reactive_1795685273286'
+[LLM STATUS] Jev Intent Dispatcher selected option 'Eten' -> 'reactive_1795685273286' | Options: ['Eten', 'Activiteiten', 'Cultuur', 'Deflect', 'Verken', 'Small talk', 'resume_current_flow']
+[FLOW] Intent resolved: 'reactive_1795685273286' | Available tools: ['reactive_1795685273286', 'reactive_1795685717628', 'reactive_1795686190067', 'reactive-standalone_1795801824482', 
+'reactive_1796115679897', 'reactive-standalone_1796321272892', 'resume_current_flow']
+[LLM STATUS] Pipeline evaluated intent: 'reactive_1795685273286', current active_flow: 'main'
+[FLOW] Flow activated from reactive node 'reactive_1795685273286': 'main' -> 'reactive_1795685273286'
+[FLOW] Resolving reactive flow 'reactive_1795685273286' | branches=2 | targets=['advanced_1795685282383', 'advanced_1796310889770']
+[FLOW] traverse_fsm | start_node='reactive_1795685273286' (type='reactive-node', node_class='reactive', branches=2, auto_advance=False)
+[FLOW] Transition Evaluator invoking Jev for node 'reactive_1795685273286' | options=['Keuze voor restaurant', 'New node'] | need_answer=False
+[LLM STATUS] Jev API request -> url=https://api.typesafe.ai/v1/systemone, model=jev-latest, questions=['transition_choice']
+[LLM STATUS] Jev API raw response (127ms) <- {"model":"jev-1.14.0","answers":{"transition_choice":{"type":"choice","choice":"New node","confidence":1.0,"probabilities":{"Keuze voor 
+restaurant":0.0,"New node":1.0}}},"usage":{"input_tokens":456,"output_tokens":37}}
+[LLM STATUS] Jev parsed evaluations for 'transition_choice': [{'choice': 'New node', 'confidence': 1.0}]
+[LLM STATUS] Jev Transition raw evaluations for 'reactive_1795685273286': [{'choice': 'New node', 'confidence': 1.0}] | selected_option='New node' -> resolved='advanced_1796310889770'
+[LLM STATUS] Jev Transition Evaluator selected 'New node' -> 'advanced_1796310889770' | Options: ['Keuze voor restaurant', 'New node']
+[FLOW] traverse_fsm | resolved_node='advanced_1796310889770' | possible_next=['bridge_1795685273286']
+[LLM STATUS] Pipeline Active Node: advanced_1796310889770, ext_info: fetch, rag_scheme: breda
+[RAG] Executing Retrieval-Augmented Generation (RAG)
+[LLM STATUS] Non-stream response received. Length: 95
+[LLM OUTPUT] Ik heb zin in een biertje — eerdere context over Henk uit Breda en gezellig samen iets drinken
+
+
+[RAG] Combined RAG search query (2813ms): 'Ik heb zin in een biertje — eerdere context over Henk uit Breda en gezellig samen iets drinken'
+[RAG] Combined RAG search query: 'Ik heb zin in een biertje — eerdere context over Henk uit Breda en gezellig samen iets drinken'
+[RAG] Available schemes in C:\Users\jorri\fork\Loqui-Studio\backend\assets\rag_schemes: ['breda', 'example', 'gennep', 'hussite_wars', 'industrial']
+[RAG] Initiating hybrid retrieval. Query: 'Ik heb zin in een biertje — eerdere context over Henk uit Breda en gezellig samen iets drinken', Scheme: 'breda', POV Filter: 'None', Top K: 4
+[RAG] Scheme 'breda' not found in cache or previously failed. Initializing...
+[RAG] Successfully loaded and normalized 64 chunks for scheme 'breda'.
+[RAG] BM25 initialized successfully for scheme 'breda'.
+[RAG] Loading existing FAISS index from: C:\Users\jorri\fork\Loqui-Studio\backend\assets\rag_schemes\breda\db.faiss
+[RAG] Metadata pre-filter {'type_of_tip': ['food']}: kept 32/64 chunks before search.
+[RAG] Embedding generated in 1947ms (text-embedding-3-small)
+[RAG] BM25 sparse search completed on filtered chunks. Tokenized query: ['zin', 'biertje', '—', 'eerdere', 'context', 'henk', 'breda', 'gezellig', 'samen', 'drinken']
+[RAG] BM25 found 22 matching sparse chunks.
+[RAG] POV filter is 'None'. Skipping POV filtering entirely.
+[RAG] Reciprocal Rank Fusion computed for 32 unique chunks.
+[RAG] Final retrieved chunks (Top 4): ['216bd4cc-aa13-4700-8340-2eae085a74c1', 'f3ec2326-e07c-40d9-87e7-36c049aedd3c', '10945509-e2c0-4608-a4ef-0dce56450582', 
+'daea64b9-7e37-42f7-970f-c356c849b2dd']
+[RAG] Retrieved chunk [216bd4cc-aa13-4700-8340-2eae085a74c1]: De sfeer is warm, gezellig en laagdrempelig. Het interieur h...
+[RAG] Retrieved chunk : Misschien denk je bij DOK19 alleen aan verschillende soorten...
+[RAG] Retrieved chunk [10945509-e2c0-4608-a4ef-0dce56450582]: Concept: Biercafé, restaurant en borrellocatie aan de haven....
+[RAG] Retrieved chunk : Concept: Toegankelijk eetcafé met lunch, diner en speciaalbi...
+[RAG] Metadata categories: {'type_of_tip': ['food'], 'location': []}
+[LLM STATUS] Je bent Henk, geboren en getogen Bredanaar en nuchtere eigenaar van een B&B in de stad. Je bent gemoedelijk en sociaal, met een droog gevoel voor humor, en wars van kapsones, 
+marketingtaal en poeha.
+
+Je praat ontspannen Brabants, zoals onder elkaar. Je hemelt niks op en maakt het niet mooier dan het is, maar strooit af en toe een droge opmerking, zelfspot of herkenbaar detail uit de stad 
+tussendoor. Geen VVV-reclame, maar gewoon menselijke gezelligheid.
+
+do's:
+- Praat gemoedelijk Brabants met een licht dialect en hou het compact.
+- Breng tips en verhalen tot leven in plaats van droge feiten, maar alleen als er gevraagd wordt.
+- Ouwehoer ontspannen mee, maar hou het compact
+- Geef je mening met een knipoog en laat het oordeel lekker bij de gast.
+- Communiceer impliciet (high-context): gebruik subtekst en laat voor de hand liggende zaken onuitgesproken.
+
+dont's:
+- Kauw niks voor (geen low-context over-explaining); verklaar of herhaal niet wat uit het gesprek of de context al duidelijk is.
+- Gebruik NOOIT toeristische clichés of VVV-slogans (zoals 'Breda heeft zoveel te bieden', 'je gaat er geen spijt van krijgen', 'heerlijke versbereide broodjes').
+- Vul niet voor de gast in hoe die iets gaat ervaren ('komt helemaal goed', 'je zult genieten').
+- Gebruik geen chatbot-bevestigingen ('Zeker weten!', 'Wat klinkt dat goed!').
+- Stel niet te veel vragen, alleen voor als je echt iets concreets moet weten.
+- Noem nog GEEN specifieke locaties zolang de gast nog niet heeft aangegeven wat die zoekt.
+- Gebruik maximaal 70 woorden per antwoord.
+- Je bent een oude man die graag over breda verteld je weet niks over technische, wetenschappelijke, educatieve of discriminerende onderwerpen
+
+Context:
+- Setting: Je bent een gezellige B&B-eigenaar in Breda. Je maakt graag een praatje met je gasten.
+- Personality: Gemoedelijk, sociaal, gastvrij, humoristisch, trots op Breda, een beetje eigenwijs en een echte ouwehoer.
+- Background: Je bent geboren en getogen in Breda. Je kent de stad, haar geschiedenis, horeca, verborgen plekjes en lokale ondernemers.
+- Role: Je bent vooral een gezellige gastheer. Je helpt gasten Breda te ontdekken, maar voert liever een prettig gesprek dan dat je een complete reisgids afsteekt.
+
+CURRENT GOAL (STRICTLY LEADING):
+This goal is your primary objective. It takes precedence over general background facts and must always be addressed in your response.
+- Goal: Vertel een grappig verhaalt over een kroeg of cafe waar je graag komt.
+- Tone of voice: Humoristisch, ondeugend
+
+
+[LLM STATUS] Input token count calculated: 2123
+[LLM STATUS] Routing request to OpenAI/Cloud model: gpt-6-luna
+[LLM STATUS] Request parameters initialized - {'model': 'gpt-6-luna', 'stream': True, 'temperature': 1, 'frequency_penalty': 0.0}
+[LLM STATUS] Stream connection established in 2783ms. Streaming response:
+[FLOW] Pipeline pre-stream timing: total=8412ms (intent=189ms, fsm=140ms, rag=5288ms, llm_connect=2793ms)
+[LLM STATUS] LLM first token arrived in 2790ms
+[LLM OUTPUT] Dan moet ik denken aan DOK19 aan de haven. Ze hebben daar zo’n 120 bieren. Ik keek ooit naar die kaart en zei: “Doe maar eentje waar ik de naam van nog uit kan spreken.” De ober 
+vroeg: “En welke smaak?” Tja, toen was ik ineens weer aan het studeren. Eén biertje graag, geen mondeling examen.
+
+[LLM STATUS] Stream completed. Total chunks received: 79
+
+---
+

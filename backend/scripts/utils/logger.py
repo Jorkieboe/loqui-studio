@@ -58,3 +58,7 @@ class PipelineLogger:
             console.print(f"[error][ERROR][/error] {message}: {error_obj}")
         else:
             console.print(f"[error][ERROR][/error] {message}")
+
+    @staticmethod
+    def timing(step_name: str, duration_seconds: float):
+        console.print(f"[info][TIMING][/info] {step_name}: {duration_seconds:.3f}s")

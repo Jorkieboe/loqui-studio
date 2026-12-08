@@ -1,6 +1,7 @@
 import os
 import asyncio
 import logging
+import time
 from contextlib import asynccontextmanager
 from dotenv import load_dotenv
 
@@ -125,7 +126,12 @@ async def process_dialogue_turn(
     response_stream = pipeline_result["response_stream"]
     full_text = ""
 
+    _t_stream0 = time.perf_counter()
+    _first_chunk_logged = False
     for chunk in response_stream:
+        if not _first_chunk_logged:
+            PipelineLogger.timing("main_llm_first_chunk", time.perf_counter() - _t_stream0)
+            _first_chunk_logged = True
         full_text += chunk
         await sio.emit("response_chunk", {"text": chunk}, to=sid)
 

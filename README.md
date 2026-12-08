@@ -51,3 +51,7 @@ go.bat cmd
 
 - **`backend/`**: Contains the FastAPI server, endpoints, database RAG services, and session orchestrators.
 - **`frontend/`**: Contains the Vue 3 application, stores (Pinia), and visual editor canvases (Vue Flow / Rete).
+
+## Notes
+
+- **OpenAI client `trust_env=False`** (`backend/scripts/services/llm_service.py`, `backend/scripts/services/rag_service.py`): the `OpenAI`/embedding clients are constructed with `http_client=httpx.Client(trust_env=False)`. This skips `httpx`'s system proxy auto-detection, which on some machines (observed on Windows) adds 10-40+ seconds of latency to every single API call even when no proxy is actually configured. **If you deploy this behind a proxy, remove `trust_env=False` (or pass the proxy explicitly via `httpx.Client(proxy=...)`)** — otherwise outbound OpenAI/embedding requests won't use it.

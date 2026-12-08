@@ -4,6 +4,8 @@ import logging
 from typing import Dict, Any, List, Optional
 import numpy as np
 from rank_bm25 import BM25Okapi
+import httpx
+from openai import OpenAI
 from scripts.utils.config import RAG_SCHEMES_DIR
 from scripts.utils.helpers import is_empty_pov, iter_history_turns
 from scripts.utils.logger import PipelineLogger
@@ -239,6 +241,18 @@ def normalize_chunk(raw_chunk: Any, fallback_idx: int = 0) -> Dict[str, Any]:
 def is_e5_model(model_name: str) -> bool:
     return "e5" in (model_name or "").lower()
 
+_embedding_clients: Dict[tuple, "OpenAI"] = {}
+
+def _get_embedding_client(api_key: str, base_url: Optional[str]) -> "OpenAI":
+    key = (api_key, base_url)
+    client = _embedding_clients.get(key)
+    if client is None:
+        # trust_env=False skips httpx's system proxy auto-detection, which on this
+        # machine adds ~12-40s per request even though no proxy is configured.
+        client = OpenAI(api_key=api_key, base_url=base_url, http_client=httpx.Client(trust_env=False))
+        _embedding_clients[key] = client
+    return client
+
 def get_embedding(text: str, is_query: bool = True) -> List[float]:
     ollama_cfg = load_ollama_config()
     ollama_active = ollama_cfg.get("embedding_enabled", True) and is_ollama_available()
@@ -268,8 +282,7 @@ def get_embedding(text: str, is_query: bool = True) -> List[float]:
         raise RAGServiceError(msg)
 
     try:
-        from openai import OpenAI
-        client = OpenAI(api_key=api_key, base_url=base_url)
+        client = _get_embedding_client(api_key, base_url)
         logger.info(f"[RAG] Using embedding model: {model_name} (is_e5={is_e5}, is_query={is_query})")
         res = client.embeddings.create(input=[formatted_text], model=model_name)
         return res.data[0].embedding
@@ -692,7 +705,7 @@ def extract_metadata_categories(chunks: List[Dict[str, Any]]) -> Dict[str, List[
                 categories[key].add(str(val))
     return {k: sorted(list(v)) for k, v in categories.items()}
 
-def rewrite_query(user_message: str, history: List[Dict[str, str]], current_goal: str = "") -> str:
+def rewrite_query(user_message: str, history: List[Dict[str, str]], current_goal: str = "", preset_name: str = "query_rewrite") -> str:
     # [MODIFIED] Check both history and current_goal before skipping query formulation
     if not history and not current_goal:
         return user_message
@@ -716,7 +729,7 @@ def rewrite_query(user_message: str, history: List[Dict[str, str]], current_goal
         Search Query:
     """
     try:
-        rewritten = api_request([{"role": "user", "content": prompt}], stream=False)
+        rewritten = api_request([{"role": "user", "content": prompt}], preset_name=preset_name, stream=False)
         if rewritten and isinstance(rewritten, str):
             cleaned = rewritten.strip().strip('"').strip("'")
             if cleaned:
