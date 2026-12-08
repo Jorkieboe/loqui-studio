@@ -324,6 +324,12 @@ async def test_draft(payload: dict):
     optional_last_turn_by_node = session_state.get("optional_last_turn_by_node", {}) or {}
     optional_last_any_turn = session_state.get("optional_last_any_turn")
     optional_global_blocked_until = session_state.get("optional_global_blocked_until")
+    # Loop/cycle counters must survive between turns, otherwise a cycle never reaches its loop_count.
+    raw_loop_state = session_state.get("loop_state") or {}
+    loop_state = {
+        "counters": dict(raw_loop_state.get("counters") or {}),
+        "active_loop_id": raw_loop_state.get("active_loop_id"),
+    }
 
     try:
         from scripts.core.session_manager import ChatSession
@@ -346,6 +352,7 @@ async def test_draft(payload: dict):
             active_node_id=active_node_id,
             history=history,
             character_config=draft_config,
+            loop_state=loop_state,
             session_instance=session_inst
         )
 
@@ -414,6 +421,7 @@ async def test_draft(payload: dict):
             "optional_last_any_turn": pipeline_result.get("optional_last_any_turn"),
             "optional_global_blocked_until": pipeline_result.get("optional_global_blocked_until"),
             "optional_prompt": pipeline_result.get("optional_prompt"),
+            "loop_state": loop_state,
             "warnings": pipeline_result.get("rag_errors", []),
             "debug": debug_payload
         }

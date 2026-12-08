@@ -8,7 +8,7 @@ const props = defineProps({
 const emit = defineEmits(['activeNodeChange'])
 
 const messages     = ref([])
-const sessionState = ref({ active_node_id: null, active_flow_id: 'main', open_topics: [], history: [], last_retrieved_chunks: [], bridge_turns: 0, seen_chunk_counts: {}, last_rag_mode: null, optional_last_turn_by_node: {}, optional_last_any_turn: null, optional_global_blocked_until: null })
+const sessionState = ref({ active_node_id: null, active_flow_id: 'main', open_topics: [], history: [], last_retrieved_chunks: [], bridge_turns: 0, seen_chunk_counts: {}, last_rag_mode: null, optional_last_turn_by_node: {}, optional_last_any_turn: null, optional_global_blocked_until: null, loop_state: { counters: {}, active_loop_id: null } })
 
 watch(
   () => sessionState.value.active_node_id,
@@ -102,6 +102,7 @@ async function send() {
           optional_last_turn_by_node: sessionState.value.optional_last_turn_by_node || {},
           optional_last_any_turn: sessionState.value.optional_last_any_turn ?? null,
           optional_global_blocked_until: sessionState.value.optional_global_blocked_until ?? null,
+          loop_state: sessionState.value.loop_state || { counters: {}, active_loop_id: null },
         },
         user_input: text,
       }),
@@ -161,6 +162,7 @@ async function send() {
         optional_last_turn_by_node: data.optional_last_turn_by_node || sessionState.value.optional_last_turn_by_node || {},
         optional_last_any_turn: data.optional_last_any_turn ?? sessionState.value.optional_last_any_turn ?? null,
         optional_global_blocked_until: data.optional_global_blocked_until ?? sessionState.value.optional_global_blocked_until ?? null,
+        loop_state: data.loop_state || sessionState.value.loop_state || { counters: {}, active_loop_id: null },
       }
     }
   } catch (e) {
@@ -173,7 +175,7 @@ async function send() {
 
 function resetChat() {
   messages.value = []
-  sessionState.value = { active_node_id: null, active_flow_id: 'main', open_topics: [], history: [], last_retrieved_chunks: [], bridge_turns: 0, seen_chunk_counts: {}, last_rag_mode: null, optional_last_turn_by_node: {}, optional_last_any_turn: null, optional_global_blocked_until: null }
+  sessionState.value = { active_node_id: null, active_flow_id: 'main', open_topics: [], history: [], last_retrieved_chunks: [], bridge_turns: 0, seen_chunk_counts: {}, last_rag_mode: null, optional_last_turn_by_node: {}, optional_last_any_turn: null, optional_global_blocked_until: null, loop_state: { counters: {}, active_loop_id: null } }
   expandedIndex.value = null
 }
 
