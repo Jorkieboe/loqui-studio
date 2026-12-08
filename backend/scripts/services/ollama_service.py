@@ -20,8 +20,9 @@ DEFAULT_OLLAMA_CONFIG = {
 def load_ollama_config() -> Dict[str, Any]:
     if os.path.exists(CONFIG_PATH):
         try:
-            config = load_config()
-            return config.get("ollama", dict(DEFAULT_OLLAMA_CONFIG))
+            user_cfg = load_config().get("ollama")
+            # Merge so keys missing from config.json keep their defaults.
+            return {**DEFAULT_OLLAMA_CONFIG, **(user_cfg if isinstance(user_cfg, dict) else {})}
         except Exception as e:
             logger.error(f"Failed to load ollama config: {e}")
     return dict(DEFAULT_OLLAMA_CONFIG)
