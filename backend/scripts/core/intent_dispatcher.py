@@ -4,11 +4,25 @@ from typing import List, Dict, Any, Optional, Tuple
 from dotenv import load_dotenv
 
 from scripts.services.decision_service import evaluate_decision, evaluate_decisions
+from scripts.utils.helpers import format_recent_turns, resolve_choice
 from scripts.utils.logger import PipelineLogger
 
 load_dotenv()
 
 logger = logging.getLogger(__name__)
+
+def _shelved_flow_labels(open_topics: Optional[List[Dict[str, Any]]]) -> Dict[str, str]:
+    """flow_id -> label for every shelved open topic."""
+    labels: Dict[str, str] = {}
+    for topic in open_topics or []:
+        flow_id = topic.get("flow_id")
+        if flow_id:
+            labels[flow_id] = topic.get("flow_label") or flow_id
+    return labels
+
+def _is_selectable_reactive(node_id: Optional[str], active_flow: Optional[str]) -> bool:
+    """A reactive node can be chosen unless it has no id or is the flow we are already in."""
+    return bool(node_id) and not (active_flow and active_flow != "main" and node_id == active_flow)
 
 def build_intent_tools(
     reactive_nodes: List[Dict[str, Any]],
@@ -16,17 +30,11 @@ def build_intent_tools(
     open_topics: Optional[List[Dict[str, Any]]] = None
 ) -> List[Dict[str, Any]]:
     tools = []
-    shelved_flow_ids = {}
-    if open_topics:
-        for topic in open_topics:
-            flow_id = topic.get("flow_id")
-            flow_label = topic.get("flow_label") or flow_id
-            if flow_id:
-                shelved_flow_ids[flow_id] = flow_label
+    shelved_flow_ids = _shelved_flow_labels(open_topics)
 
     for node in reactive_nodes:
         node_id = node.get("id")
-        if not node_id or (active_flow and active_flow != "main" and node_id == active_flow):
+        if not _is_selectable_reactive(node_id, active_flow):
             continue
 
         trigger_intent = node.get("trigger_intent", f"User intent for {node_id}")
@@ -83,20 +91,13 @@ def build_jev_choice_schema(
     active_flow: str = "main",
     open_topics: Optional[List[Dict[str, Any]]] = None
 ) -> Tuple[Dict[str, Any], Dict[str, str]]:
-    shelved_flow_ids = {}
-    if open_topics:
-        for topic in open_topics:
-            flow_id = topic.get("flow_id")
-            flow_label = topic.get("flow_label") or flow_id
-            if flow_id:
-                shelved_flow_ids[flow_id] = flow_label
-
+    shelved_flow_ids = _shelved_flow_labels(open_topics)
     criteria: Dict[str, str] = {}
     option_to_node_id: Dict[str, str] = {}
 
     for node in reactive_nodes:
         node_id = node.get("id")
-        if not node_id or (active_flow and active_flow != "main" and node_id == active_flow):
+        if not _is_selectable_reactive(node_id, active_flow):
             continue
 
         base_name = (node.get("displayName") or node.get("label") or node_id).strip()
@@ -159,44 +160,15 @@ def build_intent_state(
         if topic_list:
             parts.append(f"Shelved open topics awaiting return: {topic_list}")
 
-    recent_turns = []
-    if history:
-        for turn in history[-6:]:
-            if isinstance(turn, dict):
-                role = turn.get("role", "user")
-                if role == "character":
-                    role = "assistant"
-                content = (turn.get("content") or turn.get("text") or "").strip()
-                if content:
-                    recent_turns.append(f"{role}: {content}")
-            elif isinstance(turn, str) and turn.strip():
-                recent_turns.append(f"user: {turn.strip()}")
-
-    if recent_turns:
-        parts.append("Recent conversation:\n" + "\n".join(recent_turns))
+    recent = format_recent_turns(history, 6)
+    if recent:
+        parts.append(recent)
 
     parts.append(f"Latest user message: {user_input}")
     return "\n\n".join(parts)
 
 def resolve_jev_choice(selected_option: Optional[str], option_to_node_id: Dict[str, str]) -> Optional[str]:
-    if not selected_option:
-        return None
-
-    cleaned = selected_option.strip().strip("'").strip('"')
-    if cleaned in option_to_node_id:
-        return option_to_node_id[cleaned]
-    if cleaned in option_to_node_id.values():
-        return cleaned
-
-    cleaned_lower = cleaned.lower()
-    for opt_name, node_id in option_to_node_id.items():
-        if opt_name.lower() == cleaned_lower:
-            return node_id
-    for node_id in option_to_node_id.values():
-        if node_id.lower() == cleaned_lower:
-            return node_id
-
-    return None
+    return resolve_choice(selected_option, option_to_node_id)
 
 def _fallback_intent_match(
     user_input: str,
@@ -331,20 +303,9 @@ def evaluate_bridge_turn(
         f"Last turn RAG mode: {last_rag_mode or 'none'}",
     ]
 
-    recent_turns = []
-    if history:
-        for turn in history[-4:]:
-            if isinstance(turn, dict):
-                role = turn.get("role", "user")
-                if role == "character":
-                    role = "assistant"
-                content = (turn.get("content") or turn.get("text") or "").strip()
-                if content:
-                    recent_turns.append(f"{role}: {content}")
-            elif isinstance(turn, str) and turn.strip():
-                recent_turns.append(f"user: {turn.strip()}")
-    if recent_turns:
-        parts.append("Recent conversation:\n" + "\n".join(recent_turns))
+    recent = format_recent_turns(history, 4)
+    if recent:
+        parts.append(recent)
 
     parts.append(f"Latest user message: {user_input}")
     state = "\n\n".join(parts)

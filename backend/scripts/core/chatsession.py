@@ -3,6 +3,7 @@ import logging
 from typing import Any, Dict, Optional
 from scripts.services.decision_service import evaluate_decision, DecisionServiceError
 from scripts.services.llm_service import api_request, LLMServiceError
+from scripts.utils.helpers import format_recent_turns, resolve_choice
 from scripts.utils.logger import PipelineLogger
 
 logger = logging.getLogger(__name__)
@@ -17,6 +18,15 @@ def find_node_by_id(var_prompt: list, node_id: str) -> dict | None:
         return None
     return next((n for n in var_prompt if n.get("id") == node_id), None)
 
+def find_start_node(var_prompt: list) -> dict | None:
+    return next((n for n in var_prompt if n.get("type") == "start-node" or n.get("id") == "start"), None)
+
+def node_label(node: dict | None, default: Any = None) -> Any:
+    """Human-readable name of a node: displayName, then label, then `default`."""
+    if not node:
+        return default
+    return node.get("displayName") or node.get("label") or default
+
 def _normalize_next_list(node: dict) -> list:
     next_list = node.get("next", [])
     if isinstance(next_list, dict):
@@ -24,6 +34,12 @@ def _normalize_next_list(node: dict) -> list:
     if isinstance(next_list, list):
         return next_list
     return []
+
+def get_next_targets(node: dict | None) -> list[str]:
+    """Ids of all nodes this node can transition to (empty/missing targets skipped)."""
+    if not node:
+        return []
+    return [str(t) for t in map(extract_target, _normalize_next_list(node)) if t]
 
 def _is_flow_node(node: dict) -> bool:
     return (
@@ -33,17 +49,19 @@ def _is_flow_node(node: dict) -> bool:
         node.get("type") != "bridge-node"
     )
 
+def _node_kind_matches(node: dict, kind: str) -> bool:
+    """True when node is a `kind` node ('loop' / 'cycle') by type, id or node_class."""
+    return (
+        node.get("type", "") in (f"{kind}-node", kind)
+        or kind in node.get("id", "")
+        or kind in node.get("node_class", "")
+    )
+
 def _is_loop_node(node: dict) -> bool:
-    node_type = node.get("type", "")
-    node_id = node.get("id", "")
-    node_class = node.get("node_class", "")
-    return node_type in ["loop-node", "loop"] or "loop" in node_id or "loop" in node_class
+    return _node_kind_matches(node, "loop")
 
 def _is_cycle_node(node: dict) -> bool:
-    node_type = node.get("type", "")
-    node_id = node.get("id", "")
-    node_class = node.get("node_class", "")
-    return node_type in ["cycle-node", "cycle"] or "cycle" in node_id or "cycle" in node_class
+    return _node_kind_matches(node, "cycle")
 
 def _should_auto_advance_flow_node(node: dict) -> bool:
     if not _is_flow_node(node):
@@ -55,22 +73,21 @@ def _should_auto_advance_flow_node(node: dict) -> bool:
 def get_automatic_transition(node: dict, var_prompt: list, loop_state: dict) -> str:
     node_id = node.get("id", "")
     next_list = _normalize_next_list(node)
+    first_target = extract_target(next_list[0]) if next_list else None
 
     is_loop = _is_loop_node(node)
     is_cycle = _is_cycle_node(node)
 
+    if (is_loop or is_cycle) and loop_state is None:
+        loop_state = {"counters": {}, "active_loop_id": None}
+
     if is_loop:
-        if loop_state is None:
-            loop_state = {"counters": {}, "active_loop_id": None}
         loop_state["active_loop_id"] = node_id
         if node_id not in loop_state["counters"]:
             loop_state["counters"][node_id] = 0
-        return extract_target(next_list[0]) if next_list else None
+        return first_target
 
     if is_cycle:
-        if loop_state is None:
-            loop_state = {"counters": {}, "active_loop_id": None}
-
         loop_id = (
             loop_state.get("active_loop_id")
             or node.get("loop_id")
@@ -82,13 +99,13 @@ def get_automatic_transition(node: dict, var_prompt: list, loop_state: dict) -> 
                 target = extract_target(next_item)
                 if target:
                     target_node = find_node_by_id(var_prompt, target)
-                    if target_node and (target_node.get("type") in ["loop-node", "loop"] or "loop" in target_node.get("id", "")):
+                    if target_node and (target_node.get("type") in ("loop-node", "loop") or "loop" in target_node.get("id", "")):
                         loop_id = target
                         break
 
         loop_node = find_node_by_id(var_prompt, loop_id)
         if not loop_node:
-            return extract_target(next_list[0]) if next_list else None
+            return first_target
 
         loop_count = int(loop_node.get("loop_count", 2))
         if loop_id not in loop_state["counters"]:
@@ -97,7 +114,7 @@ def get_automatic_transition(node: dict, var_prompt: list, loop_state: dict) -> 
         loop_state["counters"][loop_id] += 1
 
         if loop_state["counters"][loop_id] < loop_count:
-            return extract_target(next_list[0]) if next_list else loop_id
+            return first_target if next_list else loop_id
         else:
             loop_state["counters"][loop_id] = 0
             loop_state["active_loop_id"] = None
@@ -106,7 +123,7 @@ def get_automatic_transition(node: dict, var_prompt: list, loop_state: dict) -> 
                 return extract_target(loop_next_list[1])
             return None
 
-    return extract_target(next_list[0]) if next_list else None
+    return first_target
 
 def _build_transition_state(
     node: dict,
@@ -124,48 +141,12 @@ def _build_transition_state(
     if setting:
         parts.append(f"Setting: {setting}")
 
-    recent_turns = []
-    if history:
-        for turn in history[-4:]:
-            if isinstance(turn, dict):
-                role = turn.get("role", "user")
-                if role == "character":
-                    role = "assistant"
-                content = (turn.get("content") or turn.get("text") or "").strip()
-                if content:
-                    recent_turns.append(f"{role}: {content}")
-            elif isinstance(turn, str) and turn.strip():
-                recent_turns.append(f"user: {turn.strip()}")
-    if recent_turns:
-        parts.append("Recent conversation:\n" + "\n".join(recent_turns))
+    recent = format_recent_turns(history, 4)
+    if recent:
+        parts.append(recent)
 
     parts.append(f"Latest user message: {user_input}")
     return "\n\n".join(parts)
-
-def _resolve_transition_choice(
-    selected_option: Optional[str],
-    option_to_target: Dict[str, str],
-    did_not_answer_key: Optional[str] = None,
-) -> Optional[str]:
-    if not selected_option:
-        return None
-    cleaned = selected_option.strip().strip("'").strip('"')
-    cleaned_lower = cleaned.lower()
-
-    if did_not_answer_key and cleaned_lower == did_not_answer_key.lower():
-        return did_not_answer_key
-    if cleaned in option_to_target:
-        return option_to_target[cleaned]
-    if cleaned in option_to_target.values():
-        return cleaned
-
-    for opt_name, target_id in option_to_target.items():
-        if opt_name.lower() == cleaned_lower:
-            return target_id
-    for target_id in option_to_target.values():
-        if target_id.lower() == cleaned_lower:
-            return target_id
-    return None
 
 def evaluate_prompt_transition(
     node: dict,
@@ -204,10 +185,7 @@ def evaluate_prompt_transition(
             continue
 
         target_node = find_node_by_id(var_prompt, target)
-        base_name = (
-            (target_node.get("displayName") or target_node.get("label") or target).strip()
-            if target_node else str(target).strip()
-        )
+        base_name = str(node_label(target_node, target)).strip()
         option_name = base_name if base_name not in criteria else f"{base_name} ({target})"
         if not reason:
             node_goal = (target_node.get("goal") or "").strip() if target_node else ""
@@ -258,7 +236,7 @@ def evaluate_prompt_transition(
                 question_key="transition_choice",
             )
             selected_option = evaluations[0]["choice"] if evaluations else None
-            resolved = _resolve_transition_choice(selected_option, option_to_target, did_not_answer_key)
+            resolved = resolve_choice(selected_option, option_to_target, did_not_answer_key)
             PipelineLogger.llm_status(
                 f"Jev Transition raw evaluations for '{node.get('id')}': {evaluations} | "
                 f"selected_option='{selected_option}' -> resolved='{resolved}'"
@@ -368,7 +346,7 @@ def traverse_fsm(
     active_node = find_node_by_id(var_prompt, active_node_id)
 
     if not active_node:
-        active_node = next((node for node in var_prompt if node.get("type") == "start-node" or node.get("id") == "start"), None)
+        active_node = find_start_node(var_prompt)
         if not active_node and var_prompt:
             active_node = var_prompt[0]
 
@@ -419,15 +397,7 @@ def traverse_fsm(
         next_node_config = active_node
         next_node_id = active_node.get("id") if active_node else next_node_id
 
-    possible_next_nodes = []
-    if next_node_config:
-        for item in _normalize_next_list(next_node_config):
-            if isinstance(item, dict):
-                target = item.get("target")
-                if target:
-                    possible_next_nodes.append(target)
-            elif item:
-                possible_next_nodes.append(str(item))
+    possible_next_nodes = get_next_targets(next_node_config)
 
     PipelineLogger.flow(
         f"traverse_fsm | resolved_node='{next_node_id}' | possible_next={possible_next_nodes}"

@@ -1,5 +1,7 @@
 import os
 import sqlite3
+from contextlib import contextmanager
+from typing import Generator
 
 DB_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "loqui_studio.db"))
 
@@ -23,11 +25,17 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 """
 
-def get_connection() -> sqlite3.Connection:
+@contextmanager
+def get_connection() -> Generator[sqlite3.Connection, None, None]:
+    """Open a connection, commit (or roll back on error), and always close it."""
     conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    return conn
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 def init_db() -> None:
     with get_connection() as conn:

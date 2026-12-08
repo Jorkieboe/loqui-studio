@@ -63,7 +63,7 @@ def update_conversation(conversation_id: str, current_node_id: str) -> bool:
                WHERE id = ?""",
             (current_node_id, conversation_id),
         )
-    return cur.rowcount > 0
+        return cur.rowcount > 0
 
 
 def delete_conversation(conversation_id: str) -> bool:
@@ -71,7 +71,7 @@ def delete_conversation(conversation_id: str) -> bool:
         cur = conn.execute(
             "DELETE FROM conversations WHERE id = ?", (conversation_id,)
         )
-    return cur.rowcount > 0
+        return cur.rowcount > 0
 
 
 # ── Messages ──────────────────────────────────────────────────────────────────
